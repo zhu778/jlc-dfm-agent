@@ -10,10 +10,12 @@ from rich.console import Console
 from rich.table import Table
 
 from jlc_dfm_agent import __version__
+from jlc_dfm_agent.adapters.eda_cli import NativeDrcResult, run_native_pcb_drc
 from jlc_dfm_agent.dfm_engine import run_dfm_scan, select_profile
 from jlc_dfm_agent.doctor import run_doctor
 from jlc_dfm_agent.eprj3_parser import parse_eprj3
 from jlc_dfm_agent.fixer.engine import run_fix
+from jlc_dfm_agent.reporter.diff_report import write_diff_reports
 
 app = typer.Typer(
     name="jlc-dfm",
@@ -110,6 +112,8 @@ def fix(
     profile: str | None = typer.Option(None, "--profile", "-p", help="工艺档位"),
     locked_net: list[str] = typer.Option([], "--locked-net", help="锁定不可修改的网络名（可多次指定）"),
     dry_run: bool = typer.Option(False, "--dry-run", help="仅模拟分析，不落盘修改"),
+    verify_native: bool = typer.Option(False, "--verify-native", help="调用 JLCEDA Pro 无头 CLI 执行原生 format validate 与 PCB_Drc.check"),
+    report_dir: Path | None = typer.Option(None, "--report-dir", "-o", help="导出 report.json 与 report.md 的目录"),
     json_output: bool = typer.Option(False, "--json", help="Output FixResult as JSON"),
 ) -> None:
     """Run tiered DFM auto-fix with snapshot backup and invariant rollback."""
@@ -119,8 +123,18 @@ def fix(
         locked_nets=set(locked_net),
         dry_run=dry_run,
     )
+    native_drc: NativeDrcResult | None = None
+    if verify_native and not dry_run:
+        native_drc = run_native_pcb_drc(project_dir)
+
+    if report_dir is not None:
+        write_diff_reports(res, report_dir, native_drc)
+
     if json_output:
-        typer.echo(res.model_dump_json(indent=2))
+        payload = res.model_dump()
+        if native_drc is not None:
+            payload["native_drc"] = native_drc.model_dump()
+        typer.echo(json.dumps(payload, ensure_ascii=False, indent=2))
         raise typer.Exit(code=0 if res.after_report.passed and not res.rolled_back else 1)
 
     console.print(
@@ -129,6 +143,12 @@ def fix(
         f"[bold]修复前:[/bold] {'PASS' if res.before_report.passed else 'FAIL'} -> "
         f"[bold]修复后:[/bold] {'PASS' if res.after_report.passed else 'FAIL'}"
     )
+    if native_drc is not None:
+        console.print(
+            f"[bold]嘉立创原生 DRC:[/bold] {native_drc.status} "
+            f"(format_valid={native_drc.format_valid}, categories={native_drc.category_count})"
+            + (f" - {native_drc.error_message}" if native_drc.error_message else "")
+        )
     if res.actions:
         t = Table(title="分层修复动作明细")
         t.add_column("Tier")

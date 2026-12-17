@@ -1,0 +1,44 @@
+"""Tests for diff report generation and optional JLCEDA Pro native CLI DRC."""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+
+import pytest
+
+from jlc_dfm_agent.adapters.eda_cli import NativeDrcResult, _find_lceda_exe, run_native_pcb_drc
+from jlc_dfm_agent.fixer.engine import run_fix
+from jlc_dfm_agent.reporter.diff_report import write_diff_reports
+
+EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
+
+
+def test_write_diff_reports(tmp_path: Path) -> None:
+    proj = tmp_path / "case1"
+    shutil.copytree(EXAMPLES / "02_case1_fixable", proj, ignore=shutil.ignore_patterns(".jlc_dfm_work"))
+    res = run_fix(proj, profile_key="jlc_2layer_standard")
+    out_dir = tmp_path / "reports"
+    fake_drc = NativeDrcResult(status="PASS", format_valid=True, pcb_name="PCB1", category_count=0)
+    json_p, md_p = write_diff_reports(res, out_dir, fake_drc)
+
+    assert json_p.is_file()
+    assert md_p.is_file()
+    md_text = md_p.read_text(encoding="utf-8")
+    assert "JLC-DFM-Agent 闭环审查与修复报告" in md_text
+    assert "嘉立创 EDA 原生 DRC" in md_text
+    assert "min_trace_width" in md_text
+
+
+@pytest.mark.native_eda
+def test_native_eda_drc_after_fix(tmp_path: Path) -> None:
+    if not _find_lceda_exe():
+        pytest.skip("lceda-pro.exe not installed")
+    proj = tmp_path / "case1_native"
+    shutil.copytree(EXAMPLES / "02_case1_fixable", proj, ignore=shutil.ignore_patterns(".jlc_dfm_work"))
+    res = run_fix(proj, profile_key="jlc_2layer_standard")
+    assert res.after_report.passed is True
+
+    native = run_native_pcb_drc(proj)
+    assert native.format_valid is True
+    assert native.status == "PASS", f"Native DRC failed: {native}"
