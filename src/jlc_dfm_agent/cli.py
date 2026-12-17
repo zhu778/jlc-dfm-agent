@@ -13,6 +13,7 @@ from jlc_dfm_agent import __version__
 from jlc_dfm_agent.dfm_engine import run_dfm_scan, select_profile
 from jlc_dfm_agent.doctor import run_doctor
 from jlc_dfm_agent.eprj3_parser import parse_eprj3
+from jlc_dfm_agent.fixer.engine import run_fix
 
 app = typer.Typer(
     name="jlc-dfm",
@@ -100,4 +101,49 @@ def scan(
 
     console.print(table)
     if not report.passed:
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def fix(
+    project_dir: Path = typer.Argument(..., exists=True, file_okay=False, help=".eprj3 工程目录路径"),
+    profile: str | None = typer.Option(None, "--profile", "-p", help="工艺档位"),
+    locked_net: list[str] = typer.Option([], "--locked-net", help="锁定不可修改的网络名（可多次指定）"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="仅模拟分析，不落盘修改"),
+    json_output: bool = typer.Option(False, "--json", help="Output FixResult as JSON"),
+) -> None:
+    """Run tiered DFM auto-fix with snapshot backup and invariant rollback."""
+    res = run_fix(
+        project_dir=project_dir,
+        profile_key=profile,
+        locked_nets=set(locked_net),
+        dry_run=dry_run,
+    )
+    if json_output:
+        typer.echo(res.model_dump_json(indent=2))
+        raise typer.Exit(code=0 if res.after_report.passed and not res.rolled_back else 1)
+
+    console.print(
+        f"[bold]工程:[/bold] {res.project_name} | [bold]run_id:[/bold] {res.run_id} | "
+        f"[bold]回滚:[/bold] {'是' if res.rolled_back else '否'} | "
+        f"[bold]修复前:[/bold] {'PASS' if res.before_report.passed else 'FAIL'} -> "
+        f"[bold]修复后:[/bold] {'PASS' if res.after_report.passed else 'FAIL'}"
+    )
+    if res.actions:
+        t = Table(title="分层修复动作明细")
+        t.add_column("Tier")
+        t.add_column("规则")
+        t.add_column("图元 ID")
+        t.add_column("状态")
+        t.add_column("说明")
+        for a in res.actions:
+            t.add_row(f"T{a.tier}", a.rule_id, a.primitive_id, a.status, a.detail)
+        console.print(t)
+
+    if res.upgrade_proposals:
+        console.print("[yellow]工艺升档建议（物理死锁无法原地修改）：[/yellow]")
+        for p in res.upgrade_proposals:
+            console.print(f"  - [{p.rule_id}] {p.primitive_id}: {p.reason}")
+
+    if not res.after_report.passed or res.rolled_back:
         raise typer.Exit(code=1)

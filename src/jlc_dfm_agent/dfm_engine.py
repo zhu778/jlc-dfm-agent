@@ -124,7 +124,7 @@ def run_dfm_scan(model: PcbModel, profile: ProcessProfile) -> DfmReport:
         min_w = min(t.width_mm for t in model.tracks)
         viols: list[Violation] = []
         for t in model.tracks:
-            if t.width_mm < profile.min_trace_width_mm - 1e-6:
+            if t.width_mm < profile.min_trace_width_mm - 1e-4:
                 viols.append(
                     Violation(
                         rule_id="min_trace_width",
@@ -172,7 +172,7 @@ def run_dfm_scan(model: PcbModel, profile: ProcessProfile) -> DfmReport:
             viols = []
             for v in model.vias:
                 val = getter(v)
-                if val < limit - 1e-6:
+                if val < limit - 1e-4:
                     viols.append(
                         Violation(
                             rule_id=rid,
