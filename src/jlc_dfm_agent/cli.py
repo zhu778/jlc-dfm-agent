@@ -16,6 +16,7 @@ from jlc_dfm_agent.agent.providers import ProviderSpec
 from jlc_dfm_agent.dfm_engine import run_dfm_scan, select_profile
 from jlc_dfm_agent.doctor import run_doctor
 from jlc_dfm_agent.eprj3_parser import parse_eprj3
+from jlc_dfm_agent.eval.runner import run_eval_suite, write_eval_outputs
 from jlc_dfm_agent.fixer.engine import run_fix
 from jlc_dfm_agent.reporter.diff_report import write_diff_reports
 
@@ -209,3 +210,29 @@ def agent(
     )
     if not res.success:
         raise typer.Exit(code=1)
+
+
+@app.command(name="eval")
+def eval_cmd(
+    mode: str = typer.Option("mock", "--mode", help="评测模式: mock | live"),
+    examples_dir: Path = typer.Option(Path("examples"), "--examples", help="测试工程目录"),
+    providers_cfg: Path | None = typer.Option(None, "--providers", help="厂商配置文件路径"),
+    out_json: Path = typer.Option(Path("outputs/eval_results.json"), "--out-json", help="输出 JSON 路径"),
+    out_md: Path = typer.Option(Path("COMPATIBILITY.md"), "--out-md", help="输出 COMPATIBILITY.md 路径"),
+    require_clean: bool = typer.Option(False, "--require-clean", help="要求 Git 工作区干净"),
+) -> None:
+    """Run multi-vendor same-version compatibility benchmark."""
+    if mode not in ("mock", "live"):
+        raise typer.BadParameter("mode must be 'mock' or 'live'")
+    report = run_eval_suite(
+        examples_dir=examples_dir,
+        providers_cfg=providers_cfg,
+        mode=mode,  # type: ignore[arg-type]
+        require_clean=require_clean,
+    )
+    write_eval_outputs(report, out_json, out_md)
+    for v in report.vendors:
+        console.print(
+            f"[bold]{v.vendor}[/bold] ({v.model}) [{v.execution_mode}]: "
+            f"{v.cases_passed}/{v.cases_total} ({v.pass_rate*100:.0f}%)"
+        )
