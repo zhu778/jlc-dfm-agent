@@ -1,0 +1,58 @@
+# 10 家全球模型厂商统一评测配置模板（请通过环境变量注入真实 API Key，切勿提交密钥）
+providers:
+  - vendor: openai
+    adapter: openai_compat
+    model: gpt-4.1-mini
+    api_key_env: OPENAI_API_KEY
+
+  - vendor: anthropic
+    adapter: anthropic
+    model: claude-sonnet-4-20250514
+    api_key_env: ANTHROPIC_API_KEY
+
+  - vendor: google
+    adapter: gemini
+    model: gemini-2.5-flash
+    api_key_env: GEMINI_API_KEY
+
+  - vendor: deepseek
+    adapter: openai_compat
+    model: deepseek-chat
+    base_url: https://api.deepseek.com/v1
+    api_key_env: DEEPSEEK_API_KEY
+
+  - vendor: qwen
+    adapter: openai_compat
+    model: qwen-plus
+    base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+    api_key_env: DASHSCOPE_API_KEY
+
+  - vendor: zhipu
+    adapter: openai_compat
+    model: glm-4-plus
+    base_url: https://open.bigmodel.cn/api/paas/v4
+    api_key_env: ZHIPUAI_API_KEY
+
+  - vendor: moonshot
+    adapter: openai_compat
+    model: moonshot-v1-8k
+    base_url: https://api.moonshot.cn/v1
+    api_key_env: MOONSHOT_API_KEY
+
+  - vendor: volcengine
+    adapter: openai_compat
+    model: doubao-1-5-pro-32k
+    base_url: https://ark.cn-beijing.volces.com/api/v3
+    api_key_env: ARK_API_KEY
+
+  - vendor: minimax
+    adapter: openai_compat
+    model: MiniMax-Text-01
+    base_url: https://api.minimax.chat/v1
+    api_key_env: MINIMAX_API_KEY
+
+  - vendor: xai
+    adapter: openai_compat
+    model: grok-3-mini
+    base_url: https://api.x.ai/v1
+    api_key_env: XAI_API_KEY

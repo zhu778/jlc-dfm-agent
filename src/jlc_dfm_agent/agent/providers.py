@@ -1,0 +1,186 @@
+"""Unified multi-vendor LLM client supporting OpenAI-compatible, Anthropic, Gemini, and Mock."""
+
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass
+from typing import Any
+
+
+@dataclass
+class ProviderSpec:
+    vendor: str
+    adapter: str  # "openai_compat" | "anthropic" | "gemini" | "mock"
+    model: str
+    base_url: str | None = None
+    api_key_env: str | None = None
+
+
+class UnifiedLLMClient:
+    """Thin adapter normalizing tool-calling responses across vendors."""
+
+    def __init__(self, spec: ProviderSpec) -> None:
+        self.spec = spec
+        self.is_mock = spec.adapter == "mock"
+        self._mock_step = 0
+
+    def chat_with_tools(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        if self.spec.adapter == "mock":
+            return self._mock_chat(messages)
+        if self.spec.adapter == "openai_compat":
+            return self._openai_chat(messages, tools)
+        if self.spec.adapter == "anthropic":
+            return self._anthropic_chat(messages, tools)
+        if self.spec.adapter == "gemini":
+            return self._gemini_chat(messages, tools)
+        raise ValueError(f"Unsupported adapter: {self.spec.adapter}")
+
+    def _mock_chat(self, messages: list[dict[str, Any]]) -> dict[str, Any]:
+        """Deterministic offline ReAct policy for CI & regression testing."""
+        self._mock_step += 1
+        user_msg = next((m.get("content", "") for m in messages if m.get("role") == "user"), "")
+        # Extract project_dir from user prompt if present
+        proj_dir = "."
+        for tok in str(user_msg).split():
+            if "examples" in tok or "case" in tok or ":" in tok or "/" in tok or "\\" in tok:
+                cand = tok.strip("`'\",。；")
+                if cand:
+                    proj_dir = cand
+                    break
+
+        tool_msgs = [m for m in messages if m.get("role") == "tool"]
+        if not tool_msgs:
+            return {
+                "content": "我将先扫描工程 DFM 状态。",
+                "tool_calls": [
+                    {"id": "call_1", "name": "scan_board", "arguments": json.dumps({"project_dir": proj_dir})}
+                ],
+                "usage": {"total_tokens": 0},
+            }
+
+        last_tool = json.loads(tool_msgs[-1]["content"])
+        if len(tool_msgs) == 1:
+            if last_tool.get("passed"):
+                return {
+                    "content": "当前工程已全部通过 DFM 规则检查，无需修改版图。",
+                    "tool_calls": [],
+                    "usage": {"total_tokens": 0},
+                }
+            return {
+                "content": "检测到 DFM 违规，正在执行分层闭环自动修复与不变量检查。",
+                "tool_calls": [
+                    {"id": "call_2", "name": "apply_dfm_fix", "arguments": json.dumps({"project_dir": proj_dir})}
+                ],
+                "usage": {"total_tokens": 0},
+            }
+
+        if len(tool_msgs) == 2 and last_tool.get("upgrade_proposals"):
+            return {
+                "content": "存在物理死锁项，已阻止破坏性改板并生成工艺升档建议。",
+                "tool_calls": [],
+                "usage": {"total_tokens": 0},
+            }
+
+        return {
+            "content": f"已完成闭环检查与修复：after_passed={last_tool.get('after_passed')}, rolled_back={last_tool.get('rolled_back')}。",
+            "tool_calls": [],
+            "usage": {"total_tokens": 0},
+        }
+
+    def _openai_chat(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> dict[str, Any]:
+        from openai import OpenAI
+
+        api_key = os.environ.get(self.spec.api_key_env or "OPENAI_API_KEY", "")
+        if not api_key:
+            raise RuntimeError(f"Missing API key env var: {self.spec.api_key_env}")
+        client = OpenAI(api_key=api_key, base_url=self.spec.base_url, timeout=90.0)
+        resp = client.chat.completions.create(
+            model=self.spec.model,
+            messages=messages,
+            tools=tools,
+            temperature=0.0,
+        )
+        msg = resp.choices[0].message
+        return {
+            "content": msg.content or "",
+            "tool_calls": [
+                {"id": tc.id, "name": tc.function.name, "arguments": tc.function.arguments}
+                for tc in (msg.tool_calls or [])
+            ],
+            "usage": resp.usage.model_dump() if resp.usage else {},
+        }
+
+    def _anthropic_chat(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> dict[str, Any]:
+        import anthropic
+
+        api_key = os.environ.get(self.spec.api_key_env or "ANTHROPIC_API_KEY", "")
+        if not api_key:
+            raise RuntimeError(f"Missing API key env var: {self.spec.api_key_env}")
+        client = anthropic.Anthropic(api_key=api_key, timeout=90.0)
+        sys_prompt = "\n".join(m["content"] for m in messages if m["role"] == "system")
+        conv = [m for m in messages if m["role"] != "system"]
+        ant_tools = [
+            {
+                "name": t["function"]["name"],
+                "description": t["function"]["description"],
+                "input_schema": t["function"]["parameters"],
+            }
+            for t in tools
+        ]
+        resp = client.messages.create(
+            model=self.spec.model,
+            max_tokens=2048,
+            system=sys_prompt,
+            messages=conv,
+            tools=ant_tools,
+            temperature=0.0,
+        )
+        text_parts = []
+        tcs = []
+        for blk in resp.content:
+            if blk.type == "text":
+                text_parts.append(blk.text)
+            elif blk.type == "tool_use":
+                tcs.append({"id": blk.id, "name": blk.name, "arguments": json.dumps(blk.input)})
+        return {"content": "\n".join(text_parts), "tool_calls": tcs, "usage": {}}
+
+    def _gemini_chat(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> dict[str, Any]:
+        from google import genai
+        from google.genai import types
+
+        api_key = os.environ.get(self.spec.api_key_env or "GEMINI_API_KEY", "")
+        if not api_key:
+            raise RuntimeError(f"Missing API key env var: {self.spec.api_key_env}")
+        client = genai.Client(api_key=api_key)
+        prompt = "\n".join(f"[{m['role']}] {m.get('content', '')}" for m in messages)
+        fn_decls = [
+            types.FunctionDeclaration(
+                name=t["function"]["name"],
+                description=t["function"]["description"],
+                parameters=t["function"]["parameters"],
+            )
+            for t in tools
+        ]
+        resp = client.models.generate_content(
+            model=self.spec.model,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                tools=[types.Tool(function_declarations=fn_decls)],
+                temperature=0.0,
+            ),
+        )
+        tcs = []
+        text = ""
+        if resp.candidates and resp.candidates[0].content:
+            for idx, part in enumerate(resp.candidates[0].content.parts or []):
+                if getattr(part, "text", None):
+                    text += part.text
+                if getattr(part, "function_call", None):
+                    fc = part.function_call
+                    tcs.append({"id": f"gem_{idx}", "name": fc.name, "arguments": json.dumps(dict(fc.args or {}))})
+        return {"content": text, "tool_calls": tcs, "usage": {}}

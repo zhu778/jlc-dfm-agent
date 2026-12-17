@@ -11,6 +11,8 @@ from rich.table import Table
 
 from jlc_dfm_agent import __version__
 from jlc_dfm_agent.adapters.eda_cli import NativeDrcResult, run_native_pcb_drc
+from jlc_dfm_agent.agent.loop import run_agent_session
+from jlc_dfm_agent.agent.providers import ProviderSpec
 from jlc_dfm_agent.dfm_engine import run_dfm_scan, select_profile
 from jlc_dfm_agent.doctor import run_doctor
 from jlc_dfm_agent.eprj3_parser import parse_eprj3
@@ -166,4 +168,44 @@ def fix(
             console.print(f"  - [{p.rule_id}] {p.primitive_id}: {p.reason}")
 
     if not res.after_report.passed or res.rolled_back:
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def agent(
+    project_dir: Path = typer.Argument(..., exists=True, file_okay=False, help=".eprj3 工程目录路径"),
+    vendor: str = typer.Option("mock", "--vendor", help="模型厂商 (mock/openai/anthropic/google/deepseek/...)"),
+    adapter: str = typer.Option("mock", "--adapter", help="适配器类型 (mock/openai_compat/anthropic/gemini)"),
+    model: str = typer.Option("mock-react-v1", "--model", help="模型名称与版本"),
+    base_url: str | None = typer.Option(None, "--base-url", help="OpenAI 兼容接口 Base URL"),
+    api_key_env: str | None = typer.Option(None, "--api-key-env", help="API Key 环境变量名"),
+    profile: str | None = typer.Option(None, "--profile", "-p", help="工艺档位"),
+    verify_native: bool = typer.Option(False, "--verify-native", help="修复后触发原生 DRC 复核"),
+    trace_out: Path | None = typer.Option(None, "--trace-out", help="保存 agent_trace.json 路径"),
+    json_output: bool = typer.Option(False, "--json", help="Output AgentSessionResult as JSON"),
+) -> None:
+    """Run LLM ReAct Tool-Calling agent session on an .eprj3 project."""
+    spec = ProviderSpec(
+        vendor=vendor,
+        adapter=adapter,
+        model=model,
+        base_url=base_url,
+        api_key_env=api_key_env,
+    )
+    res = run_agent_session(
+        project_dir=project_dir,
+        spec=spec,
+        profile=profile,
+        verify_native=verify_native,
+        trace_path=trace_out,
+    )
+    if json_output:
+        typer.echo(res.model_dump_json(indent=2))
+        raise typer.Exit(code=0 if res.success else 1)
+
+    console.print(
+        f"[bold]Agent:[/bold] {res.vendor}/{res.model} (mock={res.is_mock}) | "
+        f"[bold]工具步数:[/bold] {res.steps_taken} | [bold]结论:[/bold] {res.final_summary}"
+    )
+    if not res.success:
         raise typer.Exit(code=1)

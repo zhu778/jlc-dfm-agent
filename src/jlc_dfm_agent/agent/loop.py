@@ -1,0 +1,163 @@
+"""ReAct Tool-Calling orchestration loop for JLC-DFM-Agent."""
+
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel
+
+from jlc_dfm_agent.agent.providers import ProviderSpec, UnifiedLLMClient
+from jlc_dfm_agent.agent.tools import TOOL_SCHEMAS, execute_tool, parse_tool_arguments
+
+SYSTEM_PROMPT = (
+    "你是嘉立创 EDA DFM/DRC 闭环审查与自动修复专家 Agent。"
+    "请严格调用工具完成扫描(scan_board)、安全修复(apply_dfm_fix)、"
+    "工艺升档求解(propose_craft_upgrade)与原生 DRC 验证(verify_native_drc)。"
+    "遇到物理死锁(DEADLOCK)时严禁盲目改板，须给出清晰工艺权衡建议。"
+)
+
+
+class AgentStepTrace(BaseModel):
+    step: int
+    tool_name: str
+    arguments: dict[str, Any]
+    result: dict[str, Any]
+    duration_ms: int
+
+
+class AgentSessionResult(BaseModel):
+    vendor: str
+    model: str
+    is_mock: bool
+    success: bool
+    steps_taken: int
+    final_summary: str
+    traces: list[AgentStepTrace] = []
+
+
+def run_agent_session(
+    project_dir: str | Path,
+    spec: ProviderSpec,
+    profile: str | None = None,
+    verify_native: bool = False,
+    max_steps: int = 8,
+    trace_path: Path | None = None,
+) -> AgentSessionResult:
+    """Run a bounded ReAct tool-calling loop on `project_dir`."""
+    proj = str(Path(project_dir).resolve())
+    client = UnifiedLLMClient(spec)
+    user_task = (
+        f"请对工程 `{proj}` 执行 DFM/DRC 闭环审查"
+        + (f"（指定工艺档位: {profile}）" if profile else "")
+        + ("，并在修复后调用 verify_native_drc 完成原生复核。" if verify_native else "。")
+    )
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": user_task},
+    ]
+
+    traces: list[AgentStepTrace] = []
+    final_summary = ""
+    parse_retries = 0
+
+    for step_idx in range(1, max_steps + 1):
+        reply = client.chat_with_tools(messages, TOOL_SCHEMAS)
+        tool_calls = reply.get("tool_calls") or []
+        content = reply.get("content") or ""
+
+        if not tool_calls:
+            final_summary = content
+            break
+
+        messages.append(
+            {
+                "role": "assistant",
+                "content": content,
+                "tool_calls": [
+                    {
+                        "id": tc["id"],
+                        "type": "function",
+                        "function": {"name": tc["name"], "arguments": tc["arguments"]},
+                    }
+                    for tc in tool_calls
+                ],
+            }
+        )
+
+        for tc in tool_calls:
+            t0 = time.perf_counter()
+            try:
+                args = parse_tool_arguments(tc["arguments"])
+                if "project_dir" not in args:
+                    args["project_dir"] = proj
+                res = execute_tool(tc["name"], args)
+            except Exception as exc:
+                parse_retries += 1
+                res = {"error": f"工具参数或执行异常: {exc}"}
+                args = {"raw": str(tc.get("arguments"))}
+                if parse_retries > 2:
+                    final_summary = f"工具调用连续异常终止: {exc}"
+                    traces.append(
+                        AgentStepTrace(
+                            step=step_idx,
+                            tool_name=tc["name"],
+                            arguments=args,
+                            result=res,
+                            duration_ms=int((time.perf_counter() - t0) * 1000),
+                        )
+                    )
+                    if trace_path:
+                        trace_path.parent.mkdir(parents=True, exist_ok=True)
+                        trace_path.write_text(
+                            json.dumps([t.model_dump() for t in traces], ensure_ascii=False, indent=2),
+                            encoding="utf-8",
+                        )
+                    return AgentSessionResult(
+                        vendor=spec.vendor,
+                        model=spec.model,
+                        is_mock=client.is_mock,
+                        success=False,
+                        steps_taken=step_idx,
+                        final_summary=final_summary,
+                        traces=traces,
+                    )
+
+            dur_ms = int((time.perf_counter() - t0) * 1000)
+            traces.append(
+                AgentStepTrace(
+                    step=step_idx,
+                    tool_name=tc["name"],
+                    arguments=args,
+                    result=res,
+                    duration_ms=dur_ms,
+                )
+            )
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": tc["id"],
+                    "content": json.dumps(res, ensure_ascii=False),
+                }
+            )
+    else:
+        final_summary = "达到最大步数限制。"
+
+    if trace_path:
+        trace_path.parent.mkdir(parents=True, exist_ok=True)
+        trace_path.write_text(
+            json.dumps([t.model_dump() for t in traces], ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+
+    return AgentSessionResult(
+        vendor=spec.vendor,
+        model=spec.model,
+        is_mock=client.is_mock,
+        success=bool(final_summary),
+        steps_taken=len(traces),
+        final_summary=final_summary,
+        traces=traces,
+    )
