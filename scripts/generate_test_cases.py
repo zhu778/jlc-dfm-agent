@@ -110,7 +110,48 @@ def generate_case3_deadlock() -> Path:
     return dest
 
 
+def generate_case4_4layer_board() -> Path:
+    """Case 4 (05_4layer_board): 4-layer stackup with inner thin trace (3.0mil) + high-aspect-ratio via (0.15mm)."""
+    dest = _copy_base("05_4layer_board")
+    model = parse_eprj3(dest)
+    editor = Epcb2Editor(model.pcb_file)
+
+    # Enable Inner1 (15) and Inner2 (16) in LAYER records
+    for idx in range(max(0, editor._pcb_start_idx), len(editor._lines)):
+        outer, inner, _ = editor._lines[idx]
+        if outer and outer.get("type") == "LAYER" and inner:
+            oid = str(outer.get("id", ""))
+            if oid in ("[\"LAYER\",15]", "[\"LAYER\",16]", "LAYER,15", "LAYER,16", "15", "16"):
+                inner["use"] = True
+                editor._lines[idx] = (outer, inner, "")
+
+    # Inject 1 inner-layer 3.0mil (0.0762mm < 0.090mm) trace on Layer 15 + 1 via with 0.15mm drill (AR=10.67:1)
+    editor._lines.append((
+        {"type": "LINE", "ticket": 9821, "id": "case4_in1_t1"},
+        {
+            "partitionId": "", "groupId": 0, "netName": "SIG_IN1", "layerId": 15,
+            "startX": 700, "startY": -350, "endX": 1150, "endY": -350,
+            "width": 3.0, "locked": False, "zIndex": -1,
+        },
+        "",
+    ))
+    editor._lines.append((
+        {"type": "VIA", "ticket": 9822, "id": "case4_v_ar"},
+        {
+            "partitionId": "", "groupId": 0, "netName": "SIG_IN1", "ruleName": "",
+            "centerX": 1150.0, "centerY": -350.0,
+            "holeDiameter": round(0.15 / MM_PER_MIL, 4),
+            "viaDiameter": round(0.35 / MM_PER_MIL, 4),
+            "viaType": "NORMAL", "topSolderExpansion": None, "bottomSolderExpansion": None,
+            "locked": False, "unusedInnerLayers": [],
+        },
+        "",
+    ))
+    editor.save()
+    return dest
+
+
 if __name__ == "__main__":
-    for fn in (generate_case1_fixable, generate_case2_spacing_nudge, generate_case3_deadlock):
+    for fn in (generate_case1_fixable, generate_case2_spacing_nudge, generate_case3_deadlock, generate_case4_4layer_board):
         p = fn()
         print("Generated:", p)

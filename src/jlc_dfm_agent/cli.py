@@ -19,6 +19,7 @@ from jlc_dfm_agent.eprj3_parser import parse_eprj3
 from jlc_dfm_agent.eval.runner import run_eval_suite, write_eval_outputs
 from jlc_dfm_agent.fixer.engine import run_fix
 from jlc_dfm_agent.reporter.diff_report import write_diff_reports
+from jlc_dfm_agent.reporter.visual_diff import export_pcb_png
 
 app = typer.Typer(
     name="jlc-dfm",
@@ -116,6 +117,7 @@ def fix(
     locked_net: list[str] = typer.Option([], "--locked-net", help="锁定不可修改的网络名（可多次指定）"),
     dry_run: bool = typer.Option(False, "--dry-run", help="仅模拟分析，不落盘修改"),
     verify_native: bool = typer.Option(False, "--verify-native", help="调用 JLCEDA Pro 无头 CLI 执行原生 format validate 与 PCB_Drc.check"),
+    visual_diff: bool = typer.Option(False, "--visual-diff", help="调用 easyeda-viewer 导出修复前后 PCB PNG 对照图"),
     report_dir: Path | None = typer.Option(None, "--report-dir", "-o", help="导出 report.json 与 report.md 的目录"),
     json_output: bool = typer.Option(False, "--json", help="Output FixResult as JSON"),
 ) -> None:
@@ -129,6 +131,13 @@ def fix(
     native_drc: NativeDrcResult | None = None
     if verify_native and not dry_run:
         native_drc = run_native_pcb_drc(project_dir)
+
+    if visual_diff and report_dir is not None and not dry_run:
+        snap0 = project_dir.resolve() / ".jlc_dfm_work" / "snapshots" / res.run_id / "step_0"
+        img_dir = report_dir / "images"
+        if snap0.is_dir():
+            export_pcb_png(snap0, img_dir / "before.png")
+        export_pcb_png(project_dir, img_dir / "after.png")
 
     if report_dir is not None:
         write_diff_reports(res, report_dir, native_drc)

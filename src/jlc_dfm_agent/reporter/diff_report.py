@@ -8,7 +8,11 @@ from jlc_dfm_agent.adapters.eda_cli import NativeDrcResult
 from jlc_dfm_agent.fixer.engine import FixResult
 
 
-def render_diff_markdown(res: FixResult, native_drc: NativeDrcResult | None = None) -> str:
+def render_diff_markdown(
+    res: FixResult,
+    native_drc: NativeDrcResult | None = None,
+    has_visual_diff: bool = False,
+) -> str:
     """Render a human-readable Markdown comparison report."""
     lines: list[str] = [
         f"# JLC-DFM-Agent 闭环审查与修复报告",
@@ -58,6 +62,16 @@ def render_diff_markdown(res: FixResult, native_drc: NativeDrcResult | None = No
         for p in res.upgrade_proposals:
             lines.append(f"- **`{p.rule_id}` / `{p.primitive_id}`**: {p.reason}")
 
+    if has_visual_diff:
+        lines.extend([
+            "",
+            "## 四、修复前后 PCB 视觉对照",
+            "",
+            "| 修复前 (`before.png`) | 修复后 (`after.png`) |",
+            "| :---: | :---: |",
+            "| ![Before](images/before.png) | ![After](images/after.png) |",
+        ])
+
     return "\n".join(lines) + "\n"
 
 
@@ -71,11 +85,12 @@ def write_diff_reports(
     dest.mkdir(parents=True, exist_ok=True)
     json_path = dest / "report.json"
     md_path = dest / "report.md"
+    has_visual = (dest / "images" / "before.png").is_file() and (dest / "images" / "after.png").is_file()
 
     payload = res.model_dump()
     if native_drc is not None:
         payload["native_drc"] = native_drc.model_dump()
     import json
     json_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    md_path.write_text(render_diff_markdown(res, native_drc), encoding="utf-8")
+    md_path.write_text(render_diff_markdown(res, native_drc, has_visual_diff=has_visual), encoding="utf-8")
     return json_path, md_path

@@ -94,10 +94,17 @@ def _layer_id(val: Any) -> int:
             return int(val[1])
         except (TypeError, ValueError):
             return -1
-    s = str(val or "")
+    s = str(val or "").strip()
+    if s.startswith("[") and s.endswith("]"):
+        try:
+            arr = json.loads(s)
+            if isinstance(arr, list) and len(arr) >= 2:
+                return int(arr[1])
+        except (ValueError, TypeError, json.JSONDecodeError):
+            pass
     if "," in s:
         try:
-            return int(s.split(",")[1])
+            return int(s.split(",")[1].strip("] "))
         except (TypeError, ValueError):
             return -1
     try:

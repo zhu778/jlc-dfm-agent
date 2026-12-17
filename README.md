@@ -25,8 +25,8 @@
 | T2 | `.eprj3` 工程解析与几何数据提取 | 已完成 | 解析板框、走线、焊盘、过孔与网络，单位精确换算为 mm |
 | T3 | 嘉立创多工艺档位 DFM/DRC 规则扫描（`jlc-dfm scan`） | 已完成 | 基于 Shapely 几何计算与 `rules/jlc_profiles.yaml` 输出量化报告 |
 | T4 | 分层闭环自动修复 + 快照回滚 + DRC 二次复核（`jlc-dfm fix`） | 已完成 | Tier 1-3 修复、死锁工艺升档建议、4 道不变量回滚、原生 `PCB_Drc` 复核全通 |
-| T5 | 至少 3 个可运行真实工程案例（2 层/4 层/异常回滚） | 进行中 | 已含 555 基准板、可修复板、间距微调板与死锁回滚板（待补 4 层板） |
-| T6 | 多模型厂商同任务兼容性实测记录（`jlc-dfm eval`） | 待开发 | 记录模型名称、版本、通过率与运行命令 |
+| T5 | 至少 3 个可运行真实工程案例（2 层/4 层/异常回滚） | 已完成 | 已含 555 基准板、可修复板、间距微调板、死锁回滚板及 `05_4layer_board` 4 层板 |
+| T6 | 多模型厂商同任务兼容性实测记录（`jlc-dfm eval`） | 进行中 | 已实现 `jlc-dfm eval` 评测框架与 10 厂商配置模板，已完成 Mock 回归（待配置 Key 跑 LIVE_API 实测） |
 
 ---
 
@@ -51,10 +51,16 @@ jlc-dfm doctor
 # 扫描 .eprj3 工程 DFM 违规
 jlc-dfm scan examples/02_case1_fixable
 
-# 执行分层闭环自动修复 + 嘉立创原生 DRC 复核 + 导出对照报告
-jlc-dfm fix examples/02_case1_fixable --verify-native -o outputs/case1
+# 执行分层闭环自动修复 + 嘉立创原生 DRC 复核 + 导出视觉对照报告
+jlc-dfm fix examples/02_case1_fixable --verify-native --visual-diff -o outputs/case1
 
-# 运行单元测试（含 JLCEDA Pro 无头原生 DRC 集成测试）
+# 启动 AI Agent Tool-Calling 闭环会话
+jlc-dfm agent examples/02_case1_fixable --vendor mock --model mock-react-v1
+
+# 运行多模型同版本评测并生成 COMPATIBILITY.md
+jlc-dfm eval --mode mock
+
+# 运行单元测试（含 JLCEDA Pro 原生 DRC 与 easyeda-viewer 无头渲染测试）
 pytest -v
 ```
 

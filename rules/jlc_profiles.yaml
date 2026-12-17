@@ -12,6 +12,8 @@ profiles:
     rec_annular_ring_mm: 0.127
     min_pth_hole_mm: 0.30
     min_board_edge_clearance_mm: 0.30
+    board_thickness_mm: 1.6
+    max_via_aspect_ratio: 8.0
 
   jlc_4layer_standard:
     name: "嘉立创 4 层板标准工艺"
@@ -26,6 +28,8 @@ profiles:
     rec_annular_ring_mm: 0.10
     min_pth_hole_mm: 0.25
     min_board_edge_clearance_mm: 0.30
+    board_thickness_mm: 1.6
+    max_via_aspect_ratio: 8.0
 
   jlc_6layer_precision:
     name: "嘉立创 6 层板精密工艺"
@@ -40,3 +44,5 @@ profiles:
     rec_annular_ring_mm: 0.10
     min_pth_hole_mm: 0.20
     min_board_edge_clearance_mm: 0.30
+    board_thickness_mm: 1.6
+    max_via_aspect_ratio: 10.7

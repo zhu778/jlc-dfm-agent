@@ -174,9 +174,9 @@ def run_fix(
                 if prop:
                     proposals.append(prop)
 
-    # --- Tier 1: Via Drill / OD / Annular Ring ---
+    # --- Tier 1: Via Drill / OD / Annular Ring / Aspect Ratio ---
     handled_vias: set[str] = set()
-    for rid in ("min_via_hole", "min_via_diameter", "min_via_annular_ring"):
+    for rid in ("min_via_hole", "min_via_diameter", "min_via_annular_ring", "via_aspect_ratio"):
         vm = next((m for m in before_report.metrics if m.rule_id == rid), None)
         if not vm or not vm.violations:
             continue
@@ -193,7 +193,8 @@ def run_fix(
                     )
                 )
                 continue
-            new_hole = max(via.hole_mm, profile.min_via_hole_mm)
+            min_ar_hole = profile.board_thickness_mm / profile.max_via_aspect_ratio
+            new_hole = max(via.hole_mm, profile.min_via_hole_mm, min_ar_hole)
             new_diam = max(via.diameter_mm, profile.min_via_diameter_mm, new_hole + 2.0 * profile.min_annular_ring_mm)
             safe, reason = check_via_expand_safe(via, new_diam, before_model.vias, before_model.tracks, profile.min_trace_clearance_mm)
             if safe:

@@ -28,6 +28,8 @@ class ProcessProfile(BaseModel):
     rec_annular_ring_mm: float
     min_pth_hole_mm: float
     min_board_edge_clearance_mm: float
+    board_thickness_mm: float = 1.6
+    max_via_aspect_ratio: float = 8.0
 
 
 class Violation(BaseModel):
@@ -325,6 +327,87 @@ def run_dfm_scan(model: PcbModel, profile: ProcessProfile) -> DfmReport:
                 margin_mm=round(min_edge - edge_limit, 4) if min_edge is not None else None,
                 violation_count=len(edge_viols),
                 violations=edge_viols,
+            )
+        )
+
+    # 6. Inner-layer trace width (4+ layer boards: layers 15..18)
+    inner_tracks = [t for t in model.tracks if t.layer_id in {15, 16, 17, 18}]
+    if not inner_tracks:
+        metrics.append(
+            MetricResult(
+                rule_id="inner_layer_min_trace_width",
+                title="内层最小线宽检查",
+                status="not_applicable",
+                note="无内电层信号走线",
+            )
+        )
+    else:
+        min_iw = min(t.width_mm for t in inner_tracks)
+        iw_viols = [
+            Violation(
+                rule_id="inner_layer_min_trace_width",
+                severity="fail",
+                primitive_id=t.id,
+                net=t.net,
+                layer_id=t.layer_id,
+                x_mm=round((t.x1_mm + t.x2_mm) / 2, 3),
+                y_mm=round((t.y1_mm + t.y2_mm) / 2, 3),
+                measured_mm=round(t.width_mm, 4),
+                limit_mm=profile.min_trace_width_mm,
+                message=f"内层({t.layer_id}) 线宽 {t.width_mm:.3f}mm 小于 {profile.min_trace_width_mm:.3f}mm",
+            )
+            for t in inner_tracks
+            if t.width_mm < profile.min_trace_width_mm - 1e-4
+        ]
+        metrics.append(
+            MetricResult(
+                rule_id="inner_layer_min_trace_width",
+                title="内层最小线宽检查",
+                status="fail" if iw_viols else "pass",
+                measured_mm=round(min_iw, 4),
+                limit_mm=profile.min_trace_width_mm,
+                margin_mm=round(min_iw - profile.min_trace_width_mm, 4),
+                violation_count=len(iw_viols),
+                violations=iw_viols,
+            )
+        )
+
+    # 7. Via aspect ratio (board_thickness / hole_mm <= max_via_aspect_ratio)
+    if not model.vias:
+        metrics.append(
+            MetricResult(rule_id="via_aspect_ratio", title="过孔厚径比检查", status="not_applicable", note="无过孔")
+        )
+    else:
+        ar_viols: list[Violation] = []
+        max_ar = 0.0
+        for v in model.vias:
+            ar = profile.board_thickness_mm / max(v.hole_mm, 1e-4)
+            if ar > max_ar:
+                max_ar = ar
+            if ar > profile.max_via_aspect_ratio + 1e-3:
+                ar_viols.append(
+                    Violation(
+                        rule_id="via_aspect_ratio",
+                        severity="fail",
+                        primitive_id=v.id,
+                        net=v.net,
+                        x_mm=round(v.x_mm, 3),
+                        y_mm=round(v.y_mm, 3),
+                        measured_mm=round(v.hole_mm, 4),
+                        limit_mm=round(profile.board_thickness_mm / profile.max_via_aspect_ratio, 4),
+                        message=f"过孔厚径比 {ar:.2f}:1 超过工艺上限 {profile.max_via_aspect_ratio:.1f}:1",
+                    )
+                )
+        metrics.append(
+            MetricResult(
+                rule_id="via_aspect_ratio",
+                title="过孔厚径比检查",
+                status="fail" if ar_viols else "pass",
+                measured_mm=round(min(v.hole_mm for v in model.vias), 4),
+                limit_mm=round(profile.board_thickness_mm / profile.max_via_aspect_ratio, 4),
+                violation_count=len(ar_viols),
+                violations=ar_viols,
+                note=f"最大厚径比 {max_ar:.2f}:1 (上限 {profile.max_via_aspect_ratio:.1f}:1)",
             )
         )
 
