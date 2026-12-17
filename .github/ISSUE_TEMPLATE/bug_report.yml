@@ -1,0 +1,19 @@
+name: Bug 反馈 (Bug Report)
+description: 反馈在安装、扫描、自动修复或原生 DRC 联调中遇到的问题
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: doctor_output
+    attributes:
+      label: 请粘贴 `jlc-dfm doctor` 输出
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: 复现命令与报错信息
+      placeholder: jlc-dfm fix ... --verify-native
+    validations:
+      required: true

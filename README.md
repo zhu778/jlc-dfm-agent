@@ -70,10 +70,16 @@ pytest -v
 
 ```text
 jlc-dfm-agent/
-├── src/jlc_dfm_agent/   # 核心源码（CLI、EDA 适配层、.eprj3 解析、DFM 规则与修复器）
-├── tests/               # pytest 单元测试与不变量回归测试
-├── rules/               # 嘉立创工艺档位规则配置（YAML/JSON）
-├── examples/            # 可运行测试工程与预期结果
+├── src/jlc_dfm_agent/   # 核心源码（CLI、EDA 适配层、.eprj3 解析、DFM 规则、修复器、Agent 与 Eval）
+├── tests/               # pytest 单元测试、原生 DRC 与无头渲染集成测试
+├── rules/               # 嘉立创工艺档位规则配置（YAML）
+├── config/              # 多模型厂商接入模板（providers.example.yaml）
+├── examples/            # 可运行测试工程（2层基准/可修复/微调/死锁/4层板）
+├── scripts/             # 测试集生成与真实开源多层板压测脚本
+├── docs/                # 真实开源多层板压测报告（REAL_BOARD_BENCHMARK.md）
+├── demos/               # VHS 演示录制脚本（cli_demo.tape）
+├── SKILL.md             # Agent Skill 规范文件
+├── COMPATIBILITY.md     # 多模型厂商同版本兼容性实测记录
 ├── pyproject.toml
 ├── LICENSE
 └── README.md

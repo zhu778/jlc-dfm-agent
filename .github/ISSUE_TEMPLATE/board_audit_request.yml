@@ -1,0 +1,31 @@
+name: 免费 AI DFM 体检申请 (Board Audit Request)
+description: 提交你的 .epro2 / .eprj3 工程链接，用 jlc-dfm-agent 免费跑一次嘉立创工艺 DFM 审查与对照报告
+title: "[Board Audit] "
+labels: ["board-audit", "community"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        欢迎体验 **JLC-DFM-Agent**！留下你的开源工程链接与目标工艺档位，我们会用最新主干版本运行 `jlc-dfm scan` / `fix --verify-native` 并回复量化对照报告。
+  - type: input
+    id: project_url
+    attributes:
+      label: 工程链接（立创开源广场 / GitHub）
+      placeholder: https://oshwhub.com/...
+    validations:
+      required: true
+  - type: dropdown
+    id: profile
+    attributes:
+      label: 目标嘉立创工艺档位
+      options:
+        - jlc_2layer_standard (2层板标准工艺)
+        - jlc_4layer_standard (4层板标准工艺)
+        - jlc_6layer_precision (6层板精密工艺)
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: 重点关注的问题或锁定网络（可选）
+      placeholder: 例如：USB 差分对、电源主干网络希望锁定不改动...
