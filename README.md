@@ -21,9 +21,9 @@
 
 | 编号 | 验收目标 | 状态 | 说明 |
 | :--- | :--- | :--- | :--- |
-| T1 | 环境自检与 EDA CLI 适配层（`jlc-dfm doctor`） | 进行中 | 检测 `JLCEDA Pro`、PowerShell 7、KiCad CLI、Playwright |
-| T2 | `.eprj3` 工程解析与几何数据提取 | 待开发 | 解析板框、走线、焊盘、过孔、铜皮、丝印与网络表 |
-| T3 | 嘉立创多工艺档位 DFM/DRC 规则扫描（`jlc-dfm scan`） | 待开发 | 输出结构化 JSON / Markdown 量化检查报告 |
+| T1 | 环境自检与 EDA CLI 适配层（`jlc-dfm doctor`） | 已完成 | 检测 `JLCEDA Pro`、PowerShell 7、KiCad CLI、Playwright |
+| T2 | `.eprj3` 工程解析与几何数据提取 | 已完成 | 解析板框、走线、焊盘、过孔与网络，单位精确换算为 mm |
+| T3 | 嘉立创多工艺档位 DFM/DRC 规则扫描（`jlc-dfm scan`） | 已完成 | 基于 Shapely 几何计算与 `rules/jlc_profiles.yaml` 输出量化报告 |
 | T4 | 分层闭环自动修复 + 快照回滚 + DRC 二次复核（`jlc-dfm fix`） | 待开发 | 原地修复并触发原生 DRC 与视觉对比导出 |
 | T5 | 至少 3 个可运行真实工程案例（2 层/4 层/异常回滚） | 待开发 | 含 555 呼吸灯板、4 层进阶板等 |
 | T6 | 多模型厂商同任务兼容性实测记录（`jlc-dfm eval`） | 待开发 | 记录模型名称、版本、通过率与运行命令 |

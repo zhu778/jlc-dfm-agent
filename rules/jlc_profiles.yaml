@@ -1,0 +1,42 @@
+profiles:
+  jlc_2layer_standard:
+    name: "嘉立创 2 层板标准工艺"
+    layers: 2
+    min_trace_width_mm: 0.127
+    rec_trace_width_mm: 0.1524
+    min_trace_clearance_mm: 0.127
+    min_via_hole_mm: 0.30
+    min_via_diameter_mm: 0.50
+    rec_via_diameter_mm: 0.55
+    min_annular_ring_mm: 0.10
+    rec_annular_ring_mm: 0.127
+    min_pth_hole_mm: 0.30
+    min_board_edge_clearance_mm: 0.30
+
+  jlc_4layer_standard:
+    name: "嘉立创 4 层板标准工艺"
+    layers: 4
+    min_trace_width_mm: 0.090
+    rec_trace_width_mm: 0.127
+    min_trace_clearance_mm: 0.090
+    min_via_hole_mm: 0.20
+    min_via_diameter_mm: 0.40
+    rec_via_diameter_mm: 0.45
+    min_annular_ring_mm: 0.075
+    rec_annular_ring_mm: 0.10
+    min_pth_hole_mm: 0.25
+    min_board_edge_clearance_mm: 0.30
+
+  jlc_6layer_precision:
+    name: "嘉立创 6 层板精密工艺"
+    layers: 6
+    min_trace_width_mm: 0.0762
+    rec_trace_width_mm: 0.1016
+    min_trace_clearance_mm: 0.0762
+    min_via_hole_mm: 0.15
+    min_via_diameter_mm: 0.30
+    rec_via_diameter_mm: 0.35
+    min_annular_ring_mm: 0.075
+    rec_annular_ring_mm: 0.10
+    min_pth_hole_mm: 0.20
+    min_board_edge_clearance_mm: 0.30
