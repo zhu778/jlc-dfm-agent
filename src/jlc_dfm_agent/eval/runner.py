@@ -173,7 +173,11 @@ def run_eval_suite(
             )
             continue
 
-        c_res = [_evaluate_case(name, path, run_spec) for name, path in cases]
+        c_res = []
+        for name, path in cases:
+            r = _evaluate_case(name, path, run_spec)
+            print(f"  [{spec.vendor}/{spec.model}] {name}: {'PASS' if r.passed else 'FAIL'} ({r.duration_ms}ms) - {r.detail}", flush=True)
+            c_res.append(r)
         passed_cnt = sum(1 for c in c_res if c.passed)
         vendor_results.append(
             VendorEvalResult(

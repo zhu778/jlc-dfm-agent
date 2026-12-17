@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -32,13 +33,27 @@ class UnifiedLLMClient:
     ) -> dict[str, Any]:
         if self.spec.adapter == "mock":
             return self._mock_chat(messages)
-        if self.spec.adapter == "openai_compat":
-            return self._openai_chat(messages, tools)
-        if self.spec.adapter == "anthropic":
-            return self._anthropic_chat(messages, tools)
-        if self.spec.adapter == "gemini":
-            return self._gemini_chat(messages, tools)
-        raise ValueError(f"Unsupported adapter: {self.spec.adapter}")
+
+        last_exc: Exception | None = None
+        for attempt in range(3):
+            try:
+                if self.spec.adapter == "openai_compat":
+                    return self._openai_chat(messages, tools)
+                if self.spec.adapter == "anthropic":
+                    return self._anthropic_chat(messages, tools)
+                if self.spec.adapter == "gemini":
+                    return self._gemini_chat(messages, tools)
+                raise ValueError(f"Unsupported adapter: {self.spec.adapter}")
+            except Exception as exc:
+                last_exc = exc
+                msg = str(exc)
+                transient = any(k in msg for k in ("503", "UNAVAILABLE", "UNEXPECTED_EOF", "timed out", "Timeout", "Connection"))
+                if attempt < 2 and transient:
+                    time.sleep(3.0 * (attempt + 1))
+                    continue
+                raise
+        assert last_exc is not None
+        raise last_exc
 
     def _mock_chat(self, messages: list[dict[str, Any]]) -> dict[str, Any]:
         """Deterministic offline ReAct policy for CI & regression testing."""
@@ -156,7 +171,7 @@ class UnifiedLLMClient:
         api_key = os.environ.get(self.spec.api_key_env or "GEMINI_API_KEY", "")
         if not api_key:
             raise RuntimeError(f"Missing API key env var: {self.spec.api_key_env}")
-        client = genai.Client(api_key=api_key)
+        client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=60000))
         prompt = "\n".join(f"[{m['role']}] {m.get('content', '')}" for m in messages)
         fn_decls = [
             types.FunctionDeclaration(

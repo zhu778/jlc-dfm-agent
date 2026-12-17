@@ -12,7 +12,7 @@ providers:
 
   - vendor: google
     adapter: gemini
-    model: gemini-2.5-flash
+    model: gemini-3.5-flash-lite
     api_key_env: GEMINI_API_KEY
 
   - vendor: deepseek
@@ -29,7 +29,7 @@ providers:
 
   - vendor: zhipu
     adapter: openai_compat
-    model: glm-4-plus
+    model: glm-4-flash
     base_url: https://open.bigmodel.cn/api/paas/v4
     api_key_env: ZHIPUAI_API_KEY
 
