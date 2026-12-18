@@ -11,6 +11,9 @@ EXAMPLE_555 = Path(__file__).resolve().parents[1] / "examples" / "01_ne555_breat
 def test_parse_555_eprj3_fixture() -> None:
     model = parse_eprj3(EXAMPLE_555)
     assert len(model.components) == 18
+    assert len(model.pads) == 64
+    assert len(model.silkscreens) == 18
+    assert any(c.designator == "U1" for c in model.components)
     assert len(model.tracks) > 0
     assert len(model.outlines) >= 1
     assert model.board_bbox_mm is not None
@@ -28,6 +31,7 @@ def test_dfm_scan_555_board() -> None:
     assert by_id["board_outline"].status == "pass"
     assert by_id["min_trace_width"].status == "pass"
     assert by_id["min_trace_clearance"].status == "pass"
+    assert by_id["pad_clearance"].status == "pass"
 
 
 def test_dfm_detects_thin_trace_and_annular_ring_violation() -> None:

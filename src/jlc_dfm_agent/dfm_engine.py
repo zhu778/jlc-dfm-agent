@@ -1,4 +1,4 @@
-"""Schema-driven PCB DFM rule engine using exact Shapely geometry."""
+"""Schema-driven PCB DFM rule engine using exact Shapely geometry & STRtree."""
 
 from __future__ import annotations
 
@@ -7,9 +7,11 @@ from typing import Literal
 
 import yaml
 from pydantic import BaseModel
-from shapely.geometry import LineString, Point, Polygon
+from shapely import affinity, make_valid
+from shapely.geometry import LineString, Point, Polygon, box
+from shapely.strtree import STRtree
 
-from jlc_dfm_agent.eprj3_parser import PcbModel
+from jlc_dfm_agent.eprj3_parser import MULTI_LAYER_ID, PadItem, PcbModel, PourItem, SilkscreenItem
 
 Severity = Literal["pass", "warn", "fail", "not_applicable"]
 
@@ -66,6 +68,48 @@ class DfmReport(BaseModel):
     stats: dict[str, int]
     passed: bool
     metrics: list[MetricResult]
+
+
+def pad_to_polygon(pad: PadItem) -> Polygon:
+    """Convert an expanded PadItem into an exact Shapely Polygon in mm."""
+    w = max(pad.width_mm, 0.05)
+    h = max(pad.height_mm, 0.05)
+    pt = pad.pad_type.upper()
+    if pt == "OVAL":
+        # Capsule / stadium: line segment along major axis buffered by minor_axis / 2
+        if abs(w - h) < 1e-3:
+            geom = Point(0.0, 0.0).buffer(w / 2.0, quad_segs=16)
+        elif w > h:
+            r = h / 2.0
+            half_span = (w - h) / 2.0
+            geom = LineString([(-half_span, 0.0), (half_span, 0.0)]).buffer(r, quad_segs=16)
+        else:
+            r = w / 2.0
+            half_span = (h - w) / 2.0
+            geom = LineString([(0.0, -half_span), (0.0, half_span)]).buffer(r, quad_segs=16)
+    elif pt == "ELLIPSE":
+        geom = affinity.scale(Point(0.0, 0.0).buffer(1.0, quad_segs=16), xfact=w / 2.0, yfact=h / 2.0)
+    else:
+        geom = box(-w / 2.0, -h / 2.0, w / 2.0, h / 2.0)
+
+    if abs(pad.angle_deg) > 1e-3:
+        geom = affinity.rotate(geom, pad.angle_deg, origin=(0.0, 0.0), use_radians=False)
+    return affinity.translate(geom, xoff=pad.x_mm, yoff=pad.y_mm)
+
+
+def silk_to_polygon(s: SilkscreenItem) -> Polygon:
+    w = max(s.width_mm, 0.2)
+    h = max(s.height_mm, 0.2)
+    return box(s.x_mm - w / 2.0, s.y_mm - h / 2.0, s.x_mm + w / 2.0, s.y_mm + h / 2.0)
+
+
+def pour_to_polygon(p: PourItem) -> Polygon:
+    poly = Polygon(p.points_mm, p.holes_mm or None)
+    if not poly.is_valid:
+        poly = make_valid(poly)
+        if poly.geom_type == "MultiPolygon":
+            poly = max(poly.geoms, key=lambda g: g.area)
+    return poly
 
 
 def default_profiles_path() -> Path:
@@ -201,7 +245,7 @@ def run_dfm_scan(model: PcbModel, profile: ProcessProfile) -> DfmReport:
                 )
             )
 
-    # 4. Trace-to-trace clearance (different nets on same layer)
+    # 4. Trace-to-trace clearance via STRtree
     if len(model.tracks) < 2:
         metrics.append(
             MetricResult(
@@ -218,17 +262,22 @@ def run_dfm_scan(model: PcbModel, profile: ProcessProfile) -> DfmReport:
         clr_viols: list[Violation] = []
         limit_clr = profile.min_trace_clearance_mm
         for lid, items in by_layer.items():
-            n = len(items)
-            for i in range(n):
-                ls1, w1, net1, id1 = items[i]
-                b1 = ls1.bounds
-                for j in range(i + 1, n):
+            if len(items) < 2:
+                continue
+            geoms = [it[0] for it in items]
+            tree = STRtree(geoms)
+            max_pad = max(it[1] for it in items) + limit_clr + 0.05
+            seen_pairs: set[tuple[int, int]] = set()
+            for i, (ls1, w1, net1, id1) in enumerate(items):
+                for j in tree.query(ls1.buffer(max_pad)):
+                    if j <= i:
+                        continue
+                    pair = (i, int(j))
+                    if pair in seen_pairs:
+                        continue
+                    seen_pairs.add(pair)
                     ls2, w2, net2, id2 = items[j]
                     if net1 and net2 and net1 == net2:
-                        continue
-                    b2 = ls2.bounds
-                    pad = (w1 + w2) / 2.0 + limit_clr + 0.05
-                    if b1[2] + pad < b2[0] or b2[2] + pad < b1[0] or b1[3] + pad < b2[1] or b2[3] + pad < b1[1]:
                         continue
                     edge_dist = ls1.distance(ls2) - (w1 + w2) / 2.0
                     if min_clr is None or edge_dist < min_clr:
@@ -263,8 +312,93 @@ def run_dfm_scan(model: PcbModel, profile: ProcessProfile) -> DfmReport:
             )
         )
 
-    # 5. Board edge clearance
-    if board_poly is None or (not model.tracks and not model.vias):
+    # 5. Track/Via-to-Pad clearance using expanded FOOTPRINT pads + STRtree
+    if not model.pads or (not model.tracks and not model.vias):
+        metrics.append(
+            MetricResult(
+                rule_id="pad_clearance",
+                title="走线/过孔与焊盘安全间距",
+                status="not_applicable",
+                note="缺少展开焊盘或走线/过孔",
+            )
+        )
+    else:
+        pad_geoms = [pad_to_polygon(p) for p in model.pads]
+        pad_tree = STRtree(pad_geoms)
+        pad_limit = profile.min_trace_clearance_mm
+        min_pad_clr: float | None = None
+        pad_viols: list[Violation] = []
+
+        for t in model.tracks:
+            ls = LineString([(t.x1_mm, t.y1_mm), (t.x2_mm, t.y2_mm)])
+            for pi in pad_tree.query(ls.buffer(t.width_mm / 2.0 + pad_limit + 0.05)):
+                pad = model.pads[int(pi)]
+                if pad.layer_id != MULTI_LAYER_ID and pad.layer_id != t.layer_id:
+                    continue
+                if t.net and pad.net and t.net == pad.net:
+                    continue
+                if not t.net or not pad.net:
+                    continue
+                dist = ls.distance(pad_geoms[int(pi)]) - t.width_mm / 2.0
+                if min_pad_clr is None or dist < min_pad_clr:
+                    min_pad_clr = dist
+                if dist < pad_limit - 1e-4:
+                    pad_viols.append(
+                        Violation(
+                            rule_id="pad_clearance",
+                            severity="fail",
+                            primitive_id=f"{t.id}->{pad.designator}.{pad.pad_num}",
+                            net=f"{t.net}/{pad.net}",
+                            layer_id=t.layer_id,
+                            x_mm=round(pad.x_mm, 3),
+                            y_mm=round(pad.y_mm, 3),
+                            measured_mm=round(dist, 4),
+                            limit_mm=pad_limit,
+                            message=f"走线 {t.id}({t.net}) 距焊盘 {pad.designator}.{pad.pad_num}({pad.net}) 仅 {dist:.3f}mm",
+                        )
+                    )
+
+        for v in model.vias:
+            pt = Point(v.x_mm, v.y_mm)
+            for pi in pad_tree.query(pt.buffer(v.diameter_mm / 2.0 + pad_limit + 0.05)):
+                pad = model.pads[int(pi)]
+                if v.net and pad.net and v.net == pad.net:
+                    continue
+                if not v.net or not pad.net:
+                    continue
+                dist = pt.distance(pad_geoms[int(pi)]) - v.diameter_mm / 2.0
+                if min_pad_clr is None or dist < min_pad_clr:
+                    min_pad_clr = dist
+                if dist < pad_limit - 1e-4:
+                    pad_viols.append(
+                        Violation(
+                            rule_id="pad_clearance",
+                            severity="fail",
+                            primitive_id=f"{v.id}->{pad.designator}.{pad.pad_num}",
+                            net=f"{v.net}/{pad.net}",
+                            x_mm=round(v.x_mm, 3),
+                            y_mm=round(v.y_mm, 3),
+                            measured_mm=round(dist, 4),
+                            limit_mm=pad_limit,
+                            message=f"过孔 {v.id}({v.net}) 距焊盘 {pad.designator}.{pad.pad_num}({pad.net}) 仅 {dist:.3f}mm",
+                        )
+                    )
+
+        metrics.append(
+            MetricResult(
+                rule_id="pad_clearance",
+                title="走线/过孔与焊盘安全间距",
+                status="fail" if pad_viols else "pass",
+                measured_mm=round(min_pad_clr, 4) if min_pad_clr is not None else None,
+                limit_mm=pad_limit,
+                margin_mm=round(min_pad_clr - pad_limit, 4) if min_pad_clr is not None else None,
+                violation_count=len(pad_viols),
+                violations=pad_viols,
+            )
+        )
+
+    # 6. Board edge clearance (tracks, vias, and copper pours)
+    if board_poly is None or (not model.tracks and not model.vias and not model.pours):
         metrics.append(
             MetricResult(
                 rule_id="board_edge_clearance",
@@ -317,6 +451,30 @@ def run_dfm_scan(model: PcbModel, profile: ProcessProfile) -> DfmReport:
                         message=f"过孔距板边 {dist:.3f}mm 小于 {edge_limit:.3f}mm",
                     )
                 )
+        safe_zone = board_poly.buffer(-edge_limit)
+        for p in model.pours:
+            pp = pour_to_polygon(p)
+            overflow = pp.difference(safe_zone)
+            if not overflow.is_empty and overflow.area > 1e-4:
+                c = overflow.centroid
+                dist = max(0.0, pp.exterior.distance(boundary)) if pp.geom_type == "Polygon" else 0.0
+                if min_edge is None or dist < min_edge:
+                    min_edge = dist
+                edge_viols.append(
+                    Violation(
+                        rule_id="board_edge_clearance",
+                        severity="fail",
+                        primitive_id=p.id,
+                        net=p.net,
+                        layer_id=p.layer_id,
+                        x_mm=round(c.x, 3),
+                        y_mm=round(c.y, 3),
+                        measured_mm=round(dist, 4),
+                        limit_mm=edge_limit,
+                        message=f"铺铜 {p.id}(层{p.layer_id}) 越界板边安全内缩区 {edge_limit:.3f}mm",
+                    )
+                )
+
         metrics.append(
             MetricResult(
                 rule_id="board_edge_clearance",
@@ -330,7 +488,55 @@ def run_dfm_scan(model: PcbModel, profile: ProcessProfile) -> DfmReport:
             )
         )
 
-    # 6. Inner-layer trace width (4+ layer boards: layers 15..18)
+    # 7. Silkscreen over exposed pad (warning/fail with 0.10mm mask expansion)
+    if not model.silkscreens or not model.pads:
+        metrics.append(
+            MetricResult(
+                rule_id="silkscreen_over_pad",
+                title="丝印压焊盘检查",
+                status="not_applicable",
+                note="缺少丝印或焊盘数据",
+            )
+        )
+    else:
+        pad_geoms_silk = [pad_to_polygon(p).buffer(0.05) for p in model.pads]
+        pad_tree_silk = STRtree(pad_geoms_silk)
+        silk_viols: list[Violation] = []
+        for s in model.silkscreens:
+            sp = silk_to_polygon(s)
+            target_pad_layer = 1 if s.layer_id == 3 else 2
+            for pi in pad_tree_silk.query(sp):
+                pad = model.pads[int(pi)]
+                if pad.layer_id != MULTI_LAYER_ID and pad.layer_id != target_pad_layer:
+                    continue
+                if sp.intersects(pad_geoms_silk[int(pi)]):
+                    silk_viols.append(
+                        Violation(
+                            rule_id="silkscreen_over_pad",
+                            severity="warn",
+                            primitive_id=s.id,
+                            net=pad.net,
+                            layer_id=s.layer_id,
+                            x_mm=round(s.x_mm, 3),
+                            y_mm=round(s.y_mm, 3),
+                            measured_mm=0.0,
+                            limit_mm=0.05,
+                            message=f"丝印 '{s.text}' 压盖焊盘 {pad.designator}.{pad.pad_num}",
+                        )
+                    )
+                    break
+        metrics.append(
+            MetricResult(
+                rule_id="silkscreen_over_pad",
+                title="丝印压焊盘检查",
+                status="warn" if silk_viols else "pass",
+                violation_count=len(silk_viols),
+                violations=silk_viols,
+                note="丝印压焊盘将由制板厂削切" if silk_viols else "全部避开焊盘",
+            )
+        )
+
+    # 8. Inner-layer trace width (4+ layer boards: layers 15..18)
     inner_tracks = [t for t in model.tracks if t.layer_id in {15, 16, 17, 18}]
     if not inner_tracks:
         metrics.append(
@@ -372,7 +578,7 @@ def run_dfm_scan(model: PcbModel, profile: ProcessProfile) -> DfmReport:
             )
         )
 
-    # 7. Via aspect ratio (board_thickness / hole_mm <= max_via_aspect_ratio)
+    # 9. Via aspect ratio (board_thickness / hole_mm <= max_via_aspect_ratio)
     if not model.vias:
         metrics.append(
             MetricResult(rule_id="via_aspect_ratio", title="过孔厚径比检查", status="not_applicable", note="无过孔")
@@ -420,8 +626,10 @@ def run_dfm_scan(model: PcbModel, profile: ProcessProfile) -> DfmReport:
         board_size_mm=board_size,
         stats={
             "components": len(model.components),
+            "pads": len(model.pads),
             "tracks": len(model.tracks),
             "vias": len(model.vias),
+            "pours": len(model.pours),
             "nets": len(model.nets),
         },
         passed=passed,

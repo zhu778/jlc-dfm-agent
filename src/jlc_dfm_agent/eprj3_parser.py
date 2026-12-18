@@ -13,6 +13,7 @@ from pydantic import BaseModel
 MM_PER_MIL = 0.0254
 COPPER_LAYER_IDS = {1, 2, 15, 16, 17, 18}
 OUTLINE_LAYER_ID = 11
+MULTI_LAYER_ID = 12
 
 
 class TrackSeg(BaseModel):
@@ -47,7 +48,9 @@ class PadItem(BaseModel):
     y_mm: float
     width_mm: float
     height_mm: float
-    hole_mm: float
+    angle_deg: float = 0.0
+    pad_type: str = "RECT"
+    hole_mm: float = 0.0
 
 
 class ComponentItem(BaseModel):
@@ -57,6 +60,32 @@ class ComponentItem(BaseModel):
     x_mm: float
     y_mm: float
     angle_deg: float
+    footprint_uuid: str = ""
+    device_uuid: str = ""
+    value: str = ""
+    supplier_part: str = ""
+    description: str = ""
+
+
+class SilkscreenItem(BaseModel):
+    id: str
+    component_id: str = ""
+    designator: str = ""
+    layer_id: int
+    x_mm: float
+    y_mm: float
+    width_mm: float
+    height_mm: float
+    text: str = ""
+    is_designator: bool = False
+
+
+class PourItem(BaseModel):
+    id: str
+    net: str
+    layer_id: int
+    points_mm: list[tuple[float, float]]
+    holes_mm: list[list[tuple[float, float]]] = []
 
 
 class OutlinePoly(BaseModel):
@@ -75,6 +104,8 @@ class PcbModel(BaseModel):
     tracks: list[TrackSeg]
     vias: list[ViaItem]
     outlines: list[OutlinePoly]
+    silkscreens: list[SilkscreenItem] = []
+    pours: list[PourItem] = []
     nets: list[str]
     board_bbox_mm: tuple[float, float, float, float] | None = None
 
@@ -163,6 +194,22 @@ def _extract_poly_points(path_arr: list[Any]) -> tuple[list[tuple[float, float]]
     return pts, closed
 
 
+def _transform_point(lx: float, ly: float, cx: float, cy: float, angle_deg: float, mirrored: bool) -> tuple[float, float]:
+    if mirrored:
+        lx = -lx
+    rad = math.radians(angle_deg)
+    ca, sa = math.cos(rad), math.sin(rad)
+    gx = cx + lx * ca - ly * sa
+    gy = cy + lx * sa + ly * ca
+    return gx, gy
+
+
+def _flip_layer(lid: int, mirrored: bool) -> int:
+    if not mirrored:
+        return lid
+    return {1: 2, 2: 1, 3: 4, 4: 3, 5: 6, 6: 5}.get(lid, lid)
+
+
 def parse_eprj3(project_dir: str | Path) -> PcbModel:
     """Parse an .eprj3 folder project and extract the primary PCB geometry."""
     root = Path(project_dir).resolve()
@@ -183,15 +230,28 @@ def parse_eprj3(project_dir: str | Path) -> PcbModel:
     if pcb_seg is None:
         raise ValueError(f"No DOCHEAD docType=='PCB' segment found in {pcb_file}")
 
-    # Collect footprint local pads indexed by parentId / component prefix if available,
-    # and collect PAD_NET mappings from the PCB segment.
+    # Index FOOTPRINT and DEVICE sub-segments for affine pad/silkscreen expansion & context
+    footprints: dict[str, list[tuple[dict[str, Any], dict[str, Any]]]] = {}
+    devices: dict[str, dict[str, Any]] = {}
+    for seg in segments:
+        if seg.doc_type == "FOOTPRINT" and seg.uuid:
+            footprints[seg.uuid] = seg.records
+        elif seg.doc_type == "DEVICE" and seg.uuid:
+            for outer, inner in seg.records:
+                if outer.get("type") == "META":
+                    devices[seg.uuid] = inner
+                    break
+
     copper_layers: list[int] = []
-    components: list[ComponentItem] = []
-    comp_by_id: dict[str, ComponentItem] = {}
+    comp_attrs: dict[str, dict[str, str]] = {}
+    attr_records: list[tuple[str, dict[str, Any]]] = []
+    raw_components: list[tuple[str, dict[str, Any]]] = []
     pad_nets: dict[tuple[str, str], str] = {}
     tracks: list[TrackSeg] = []
     vias: list[ViaItem] = []
     outlines: list[OutlinePoly] = []
+    silkscreens: list[SilkscreenItem] = []
+    pours: list[PourItem] = []
     nets_set: set[str] = set()
 
     for outer, inner in pcb_seg.records:
@@ -204,31 +264,42 @@ def parse_eprj3(project_dir: str | Path) -> PcbModel:
                 copper_layers.append(lid)
 
         elif rtype == "NET":
-            if rid:
+            # id can be "[\"NET\",\"VBUS\"]" or "VBUS"
+            if rid.startswith("["):
+                try:
+                    arr = json.loads(rid)
+                    if isinstance(arr, list) and len(arr) >= 2 and arr[1]:
+                        nets_set.add(str(arr[1]))
+                except json.JSONDecodeError:
+                    pass
+            elif rid:
                 nets_set.add(rid)
 
+        elif rtype == "ATTR":
+            pid = str(inner.get("parentId") or "")
+            key = str(inner.get("key") or "")
+            val = str(inner.get("value") or "")
+            if pid and key:
+                comp_attrs.setdefault(pid, {})[key] = val
+            attr_records.append((rid, inner))
+
         elif rtype == "PAD_NET":
-            # id format: "PAD_NET,<compId>,<padNum>,<elemId>"
-            parts = rid.split(",")
+            # id format: "PAD_NET,<compId>,<padNum>,<elemId>" or JSON array
+            if rid.startswith("["):
+                try:
+                    parts = json.loads(rid)
+                except json.JSONDecodeError:
+                    parts = []
+            else:
+                parts = rid.split(",")
             if len(parts) >= 3:
                 net_name = str(inner.get("padNet") or "")
-                pad_nets[(parts[1], parts[2])] = net_name
+                pad_nets[(str(parts[1]), str(parts[2]))] = net_name
                 if net_name:
                     nets_set.add(net_name)
 
         elif rtype == "COMPONENT":
-            attrs = inner.get("attrs") or {}
-            des = str(attrs.get("Designator") or rid)
-            comp = ComponentItem(
-                id=rid,
-                designator=des,
-                layer_id=_layer_id(inner.get("layerId", 1)),
-                x_mm=float(inner.get("x", 0.0)) * MM_PER_MIL,
-                y_mm=float(inner.get("y", 0.0)) * MM_PER_MIL,
-                angle_deg=float(inner.get("angle", 0.0)),
-            )
-            components.append(comp)
-            comp_by_id[rid] = comp
+            raw_components.append((rid, inner))
 
         elif rtype == "LINE":
             lid = _layer_id(inner.get("layerId", 0))
@@ -285,33 +356,125 @@ def parse_eprj3(project_dir: str | Path) -> PcbModel:
                 if pts_mm:
                     outlines.append(OutlinePoly(id=rid, points_mm=pts_mm, closed=closed))
 
-    # Extract pads directly present in PCB segment (if any) or from component-scoped PAD records
+        elif rtype in ("POUR", "REGION"):
+            lid = _layer_id(inner.get("layerId", 0))
+            if lid in COPPER_LAYER_IDS:
+                net = str(inner.get("netName") or "")
+                pts_mm, _ = _extract_poly_points(inner.get("path") or [])
+                if len(pts_mm) >= 3:
+                    pours.append(PourItem(id=rid, net=net, layer_id=lid, points_mm=pts_mm))
+
+        elif rtype == "STRING":
+            lid = _layer_id(inner.get("layerId", 0))
+            if lid in (3, 4):
+                txt = str(inner.get("text") or "")
+                fh = float(inner.get("fontSize", 40.0)) * MM_PER_MIL
+                fw = max(fh * max(1, len(txt)) * 0.65, fh)
+                silkscreens.append(
+                    SilkscreenItem(
+                        id=rid,
+                        layer_id=lid,
+                        x_mm=float(inner.get("x", 0.0)) * MM_PER_MIL,
+                        y_mm=float(inner.get("y", 0.0)) * MM_PER_MIL,
+                        width_mm=fw,
+                        height_mm=fh,
+                        text=txt,
+                        is_designator=False,
+                    )
+                )
+
+    components: list[ComponentItem] = []
+    comp_by_id: dict[str, ComponentItem] = {}
     pads: list[PadItem] = []
-    for outer, inner in pcb_seg.records:
-        if outer.get("type") != "PAD":
-            continue
-        rid = str(outer.get("id", ""))
-        comp_id = str(inner.get("parentId") or "")
-        comp = comp_by_id.get(comp_id)
-        pad_num = str(inner.get("num") or "")
-        net = str(inner.get("netName") or pad_nets.get((comp_id, pad_num), ""))
-        hole = inner.get("hole") or {}
-        hole_mm = float(hole.get("width", 0.0)) * MM_PER_MIL
-        pads.append(
-            PadItem(
-                id=rid,
-                component_id=comp_id,
-                designator=comp.designator if comp else "",
-                pad_num=pad_num,
-                net=net,
-                layer_id=_layer_id(inner.get("layerId", 1)),
-                x_mm=float(inner.get("centerX", 0.0)) * MM_PER_MIL,
-                y_mm=float(inner.get("centerY", 0.0)) * MM_PER_MIL,
-                width_mm=float(inner.get("width", 0.0)) * MM_PER_MIL,
-                height_mm=float(inner.get("height", 0.0)) * MM_PER_MIL,
-                hole_mm=hole_mm,
-            )
+
+    for rid, inner in raw_components:
+        attrs_inline = inner.get("attrs") or {}
+        attrs_map = comp_attrs.get(rid, {})
+        des = str(attrs_map.get("Designator") or attrs_inline.get("Designator") or rid)
+        fp_uuid = str(attrs_map.get("Footprint") or "")
+        dev_uuid = str(attrs_map.get("Device") or "")
+        dev_meta = devices.get(dev_uuid, {})
+        dev_attrs = dev_meta.get("attributes") or {}
+
+        comp = ComponentItem(
+            id=rid,
+            designator=des,
+            layer_id=_layer_id(inner.get("layerId", 1)),
+            x_mm=float(inner.get("x", 0.0)) * MM_PER_MIL,
+            y_mm=float(inner.get("y", 0.0)) * MM_PER_MIL,
+            angle_deg=float(inner.get("angle", 0.0)),
+            footprint_uuid=fp_uuid,
+            device_uuid=dev_uuid,
+            value=str(dev_attrs.get("Value") or dev_meta.get("title") or ""),
+            supplier_part=str(dev_attrs.get("Supplier Part") or ""),
+            description=str(dev_attrs.get("Description") or ""),
         )
+        components.append(comp)
+        comp_by_id[rid] = comp
+
+        # Affine-expand FOOTPRINT PADs into global PCB coordinates
+        if fp_uuid and fp_uuid in footprints:
+            mirrored = comp.layer_id == 2
+            for fp_outer, fp_inner in footprints[fp_uuid]:
+                if fp_outer.get("type") != "PAD":
+                    continue
+                pad_id = f"{rid}.{fp_outer.get('id', '')}"
+                pad_num = str(fp_inner.get("num") or "")
+                net = pad_nets.get((rid, pad_num), str(fp_inner.get("netName") or ""))
+                lx = float(fp_inner.get("centerX", 0.0)) * MM_PER_MIL
+                ly = float(fp_inner.get("centerY", 0.0)) * MM_PER_MIL
+                gx, gy = _transform_point(lx, ly, comp.x_mm, comp.y_mm, comp.angle_deg, mirrored)
+
+                dpad = fp_inner.get("defaultPad") or {}
+                w_mm = float(dpad.get("width", 0.0)) * MM_PER_MIL
+                h_mm = float(dpad.get("height", 0.0)) * MM_PER_MIL
+                pad_type = str(dpad.get("padType") or "RECT")
+                pad_ang = float(fp_inner.get("padAngle", 0.0)) + comp.angle_deg
+                hole = fp_inner.get("hole") or {}
+                hole_mm = float(hole.get("width", 0.0)) * MM_PER_MIL
+                pad_layer = _flip_layer(_layer_id(fp_inner.get("layerId", 1)), mirrored)
+
+                pads.append(
+                    PadItem(
+                        id=pad_id,
+                        component_id=rid,
+                        designator=des,
+                        pad_num=pad_num,
+                        net=net,
+                        layer_id=pad_layer,
+                        x_mm=gx,
+                        y_mm=gy,
+                        width_mm=w_mm,
+                        height_mm=h_mm,
+                        angle_deg=pad_ang,
+                        pad_type=pad_type,
+                        hole_mm=hole_mm,
+                    )
+                )
+
+    # Also capture visible Designator ATTR silkscreens
+    for attr_id, inner in attr_records:
+        if inner.get("key") == "Designator" and inner.get("valueVisible", True):
+            lid = _layer_id(inner.get("layerId", 3))
+            if lid in (3, 4) and "x" in inner and "y" in inner:
+                val = str(inner.get("value") or "")
+                fh = float(inner.get("fontSize", 45.0)) * MM_PER_MIL
+                fw = max(fh * max(1, len(val)) * 0.65, fh)
+                pid = str(inner.get("parentId") or "")
+                silkscreens.append(
+                    SilkscreenItem(
+                        id=attr_id,
+                        component_id=pid,
+                        designator=val,
+                        layer_id=lid,
+                        x_mm=float(inner.get("x", 0.0)) * MM_PER_MIL,
+                        y_mm=float(inner.get("y", 0.0)) * MM_PER_MIL,
+                        width_mm=fw,
+                        height_mm=fh,
+                        text=val,
+                        is_designator=True,
+                    )
+                )
 
     all_outline_pts = [p for o in outlines for p in o.points_mm]
     bbox: tuple[float, float, float, float] | None = None
@@ -330,6 +493,8 @@ def parse_eprj3(project_dir: str | Path) -> PcbModel:
         tracks=tracks,
         vias=vias,
         outlines=outlines,
+        silkscreens=silkscreens,
+        pours=pours,
         nets=sorted(nets_set),
         board_bbox_mm=bbox,
     )

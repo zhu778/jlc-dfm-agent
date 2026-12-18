@@ -8,10 +8,10 @@ from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel
-from shapely.geometry import LineString, Point
+from shapely.geometry import LineString, Point, Polygon, box
 
-from jlc_dfm_agent.dfm_engine import DfmReport, run_dfm_scan, select_profile
-from jlc_dfm_agent.eprj3_parser import PcbModel, parse_eprj3
+from jlc_dfm_agent.dfm_engine import DfmReport, pad_to_polygon, pour_to_polygon, run_dfm_scan, select_profile
+from jlc_dfm_agent.eprj3_parser import MULTI_LAYER_ID, PcbModel, parse_eprj3
 from jlc_dfm_agent.fixer.deadlock import (
     CraftUpgradeProposal,
     check_trace_widen_safe,
@@ -55,6 +55,7 @@ def _nudge_track_safe(
     all_vias,
     delta_mm: float,
     min_clearance_mm: float,
+    all_pads=None,
 ) -> tuple[bool, float, float, float, float, str]:
     """Compute a perpendicular nudge for `t_move` away from `t_other` and verify clearance."""
     dx = t_move.x2_mm - t_move.x1_mm
@@ -91,6 +92,15 @@ def _nudge_track_safe(
         dist = moved_ls.distance(Point(v.x_mm, v.y_mm)) - (t_move.width_mm + v.diameter_mm) / 2.0
         if dist < min_clearance_mm - 1e-4:
             return False, nx1, ny1, nx2, ny2, f"平移后与过孔 {v.id} ({v.net}) 间距不足 {dist:.3f}mm"
+
+    for pad in (all_pads or []):
+        if pad.layer_id != MULTI_LAYER_ID and pad.layer_id != t_move.layer_id:
+            continue
+        if not t_move.net or not pad.net or t_move.net == pad.net:
+            continue
+        dist = moved_ls.distance(pad_to_polygon(pad)) - t_move.width_mm / 2.0
+        if dist < min_clearance_mm - 1e-4:
+            return False, nx1, ny1, nx2, ny2, f"平移后与焊盘 {pad.designator}.{pad.pad_num} ({pad.net}) 间距不足 {dist:.3f}mm"
 
     return True, nx1, ny1, nx2, ny2, ""
 
@@ -152,7 +162,9 @@ def run_fix(
                 )
                 continue
             target_w = profile.min_trace_width_mm
-            safe, reason = check_trace_widen_safe(t, target_w, before_model.tracks, before_model.vias, profile.min_trace_clearance_mm)
+            safe, reason = check_trace_widen_safe(
+                t, target_w, before_model.tracks, before_model.vias, profile.min_trace_clearance_mm, before_model.pads
+            )
             if safe:
                 if not dry_run:
                     editor.update_track_width_mm(t.id, target_w)
@@ -196,7 +208,9 @@ def run_fix(
             min_ar_hole = profile.board_thickness_mm / profile.max_via_aspect_ratio
             new_hole = max(via.hole_mm, profile.min_via_hole_mm, min_ar_hole)
             new_diam = max(via.diameter_mm, profile.min_via_diameter_mm, new_hole + 2.0 * profile.min_annular_ring_mm)
-            safe, reason = check_via_expand_safe(via, new_diam, before_model.vias, before_model.tracks, profile.min_trace_clearance_mm)
+            safe, reason = check_via_expand_safe(
+                via, new_diam, before_model.vias, before_model.tracks, profile.min_trace_clearance_mm, before_model.pads
+            )
             if safe:
                 if not dry_run:
                     editor.update_via_mm(via.id, new_hole, new_diam)
@@ -236,7 +250,7 @@ def run_fix(
                 continue
             delta = (profile.min_trace_clearance_mm - viol.measured_mm) + 0.02
             ok_nudge, nx1, ny1, nx2, ny2, reason = _nudge_track_safe(
-                target_t, fixed_t, before_model.tracks, before_model.vias, delta, profile.min_trace_clearance_mm
+                target_t, fixed_t, before_model.tracks, before_model.vias, delta, profile.min_trace_clearance_mm, before_model.pads
             )
             if ok_nudge:
                 if not dry_run:
@@ -258,6 +272,70 @@ def run_fix(
                 prop = suggest_profile_upgrade("min_trace_clearance", viol.primitive_id, viol.measured_mm, profile.key, reason)
                 if prop:
                     proposals.append(prop)
+
+    # --- Tier 1: Copper Pour Setback from Board Edge ---
+    edge_metric = next((m for m in before_report.metrics if m.rule_id == "board_edge_clearance"), None)
+    closed_polys = [o for o in before_model.outlines if o.closed and len(o.points_mm) >= 4]
+    if edge_metric and edge_metric.violations and closed_polys:
+        safe_zone = Polygon(closed_polys[0].points_mm).buffer(-profile.min_board_edge_clearance_mm)
+        pour_by_id = {p.id: p for p in before_model.pours}
+        for viol in edge_metric.violations:
+            p = pour_by_id.get(viol.primitive_id)
+            if not p:
+                continue
+            shrunk = pour_to_polygon(p).intersection(safe_zone)
+            if shrunk.geom_type == "MultiPolygon":
+                shrunk = max(shrunk.geoms, key=lambda g: g.area)
+            if shrunk.geom_type == "Polygon" and not shrunk.is_empty:
+                pts = list(shrunk.exterior.coords)
+                if not dry_run:
+                    editor.update_pour_poly_mm(p.id, [(float(x), float(y)) for x, y in pts])
+                    modified = True
+                actions.append(
+                    FixAction(
+                        tier=1, rule_id="board_edge_clearance", primitive_id=p.id, net=p.net,
+                        status="FIXED", detail=f"铺铜边界内缩至距板边 >= {profile.min_board_edge_clearance_mm:.2f}mm",
+                    )
+                )
+
+    # --- Tier 1: Silkscreen over Pad 8-direction Nudge ---
+    silk_metric = next((m for m in before_report.metrics if m.rule_id == "silkscreen_over_pad"), None)
+    if silk_metric and silk_metric.violations:
+        silk_by_id = {s.id: s for s in before_model.silkscreens}
+        pad_polys = [(pad.layer_id, pad_to_polygon(pad).buffer(0.06)) for pad in before_model.pads]
+        board_poly = Polygon(closed_polys[0].points_mm) if closed_polys else None
+        dirs = [(1, 0), (-1, 0), (0, 1), (0, -1), (0.707, 0.707), (-0.707, 0.707), (0.707, -0.707), (-0.707, -0.707)]
+        for viol in silk_metric.violations:
+            s = silk_by_id.get(viol.primitive_id)
+            if not s or not s.is_designator:
+                continue
+            target_pad_layer = 1 if s.layer_id == 3 else 2
+            moved = False
+            for step in range(1, 9):
+                dist = step * 0.25
+                for dx, dy in dirs:
+                    nx, ny = s.x_mm + dx * dist, s.y_mm + dy * dist
+                    cand = box(nx - s.width_mm / 2, ny - s.height_mm / 2, nx + s.width_mm / 2, ny + s.height_mm / 2)
+                    if board_poly and not board_poly.contains(cand):
+                        continue
+                    if any(
+                        (pl == MULTI_LAYER_ID or pl == target_pad_layer) and cand.intersects(pg)
+                        for pl, pg in pad_polys
+                    ):
+                        continue
+                    if not dry_run:
+                        editor.update_silkscreen_pos_mm(s.id, nx, ny)
+                        modified = True
+                    actions.append(
+                        FixAction(
+                            tier=1, rule_id="silkscreen_over_pad", primitive_id=s.id,
+                            status="FIXED", detail=f"丝印 '{s.text}' 平移 {dist:.2f}mm 避让焊盘",
+                        )
+                    )
+                    moved = True
+                    break
+                if moved:
+                    break
 
     if modified and not dry_run:
         editor.save()

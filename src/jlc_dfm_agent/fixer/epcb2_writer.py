@@ -82,6 +82,35 @@ class Epcb2Editor:
         self._lines[idx] = (outer, inner, "")
         return True
 
+    def update_silkscreen_pos_mm(self, prim_id: str, x_mm: float, y_mm: float) -> bool:
+        for rtype in ("ATTR", "STRING"):
+            idx = self._find_pcb_record(rtype, prim_id)
+            if idx is not None:
+                outer, inner, _ = self._lines[idx]
+                assert outer is not None and inner is not None
+                inner["x"] = round(x_mm / MM_PER_MIL, 4)
+                inner["y"] = round(y_mm / MM_PER_MIL, 4)
+                self._lines[idx] = (outer, inner, "")
+                return True
+        return False
+
+    def update_pour_poly_mm(self, pour_id: str, pts_mm: list[tuple[float, float]]) -> bool:
+        for rtype in ("POUR", "REGION"):
+            idx = self._find_pcb_record(rtype, pour_id)
+            if idx is not None:
+                outer, inner, _ = self._lines[idx]
+                assert outer is not None and inner is not None
+                path_arr: list[Any] = []
+                for k, (px, py) in enumerate(pts_mm):
+                    if k == 1:
+                        path_arr.append("L")
+                    path_arr.append(round(px / MM_PER_MIL, 4))
+                    path_arr.append(round(py / MM_PER_MIL, 4))
+                inner["path"] = path_arr
+                self._lines[idx] = (outer, inner, "")
+                return True
+        return False
+
     def add_board_outline_mm(self, min_x: float, min_y: float, max_x: float, max_y: float) -> str:
         x1 = round(min_x / MM_PER_MIL, 4)
         y1 = round(min_y / MM_PER_MIL, 4)

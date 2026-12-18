@@ -6,8 +6,8 @@ import math
 from pydantic import BaseModel
 from shapely.geometry import LineString, Point
 
-from jlc_dfm_agent.dfm_engine import ProcessProfile, load_profiles
-from jlc_dfm_agent.eprj3_parser import TrackSeg, ViaItem
+from jlc_dfm_agent.dfm_engine import ProcessProfile, load_profiles, pad_to_polygon
+from jlc_dfm_agent.eprj3_parser import MULTI_LAYER_ID, PadItem, TrackSeg, ViaItem
 
 
 class CraftUpgradeProposal(BaseModel):
@@ -25,8 +25,9 @@ def check_trace_widen_safe(
     all_tracks: list[TrackSeg],
     all_vias: list[ViaItem],
     min_clearance_mm: float,
+    all_pads: list[PadItem] | None = None,
 ) -> tuple[bool, str]:
-    """Check if widening `track` to `new_width_mm` violates clearance to other-net copper."""
+    """Check if widening `track` to `new_width_mm` violates clearance to other-net copper (tracks/vias/pads)."""
     ls1 = LineString([(track.x1_mm, track.y1_mm), (track.x2_mm, track.y2_mm)])
     for other in all_tracks:
         if other.id == track.id or other.layer_id != track.layer_id:
@@ -45,6 +46,15 @@ def check_trace_widen_safe(
         if dist < min_clearance_mm - 1e-4:
             return False, f"加宽至 {new_width_mm:.3f}mm 后与过孔 {v.id} ({v.net}) 间距仅 {dist:.3f}mm < {min_clearance_mm:.3f}mm"
 
+    for pad in (all_pads or []):
+        if pad.layer_id != MULTI_LAYER_ID and pad.layer_id != track.layer_id:
+            continue
+        if not track.net or not pad.net or track.net == pad.net:
+            continue
+        dist = ls1.distance(pad_to_polygon(pad)) - new_width_mm / 2.0
+        if dist < min_clearance_mm - 1e-4:
+            return False, f"加宽至 {new_width_mm:.3f}mm 后与焊盘 {pad.designator}.{pad.pad_num} ({pad.net}) 间距仅 {dist:.3f}mm < {min_clearance_mm:.3f}mm"
+
     return True, ""
 
 
@@ -54,6 +64,7 @@ def check_via_expand_safe(
     all_vias: list[ViaItem],
     all_tracks: list[TrackSeg],
     min_clearance_mm: float,
+    all_pads: list[PadItem] | None = None,
 ) -> tuple[bool, str]:
     """Check if expanding `via` OD to `new_diam_mm` violates clearance to adjacent different-net copper."""
     p1 = Point(via.x_mm, via.y_mm)
@@ -76,6 +87,13 @@ def check_via_expand_safe(
         dist = p1.distance(LineString([(t.x1_mm, t.y1_mm), (t.x2_mm, t.y2_mm)])) - (new_diam_mm + t.width_mm) / 2.0
         if dist < min_clearance_mm - 1e-4:
             return False, f"过孔扩至 {new_diam_mm:.3f}mm 后与走线 {t.id} ({t.net}) 间距仅 {dist:.3f}mm < {min_clearance_mm:.3f}mm"
+
+    for pad in (all_pads or []):
+        if not via.net or not pad.net or via.net == pad.net:
+            continue
+        dist = p1.distance(pad_to_polygon(pad)) - new_diam_mm / 2.0
+        if dist < min_clearance_mm - 1e-4:
+            return False, f"过孔扩至 {new_diam_mm:.3f}mm 后与焊盘 {pad.designator}.{pad.pad_num} ({pad.net}) 间距仅 {dist:.3f}mm < {min_clearance_mm:.3f}mm"
 
     return True, ""
 
