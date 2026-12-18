@@ -25,8 +25,8 @@
 | T2 | `.eprj3` 工程解析与几何数据提取 | 已完成 | 解析板框、走线、焊盘、过孔与网络，单位精确换算为 mm |
 | T3 | 嘉立创多工艺档位 DFM/DRC 规则扫描（`jlc-dfm scan`） | 已完成 | 基于 Shapely 几何计算与 `rules/jlc_profiles.yaml` 输出量化报告 |
 | T4 | 分层闭环自动修复 + 快照回滚 + DRC 二次复核（`jlc-dfm fix`） | 已完成 | Tier 1-3 修复、死锁工艺升档建议、4 道不变量回滚、原生 `PCB_Drc` 复核全通 |
-| T5 | 至少 3 个可运行真实工程案例（2 层/4 层/异常回滚） | 已完成 | 已含 555 基准板、可修复板、间距微调板、死锁回滚板及 `05_4layer_board` 4 层板 |
-| T6 | 多模型厂商同任务兼容性实测记录（`jlc-dfm eval`） | 进行中 | 已实现 `jlc-dfm eval` 评测框架与 10 厂商配置模板，已完成 Mock 回归（待配置 Key 跑 LIVE_API 实测） |
+| T5 | 至少 3 个可运行真实工程案例（2 层/4 层/异常回滚） | 已完成 | 已含 555 基准板、可修复板、间距微调板、死锁回滚板、`05_4layer_board`、KiCad 多层板及官方 6 层板 [`pix-esp32-p4`](docs/NATIVE_6LAYER_BENCHMARK.md) |
+| T6 | 多模型厂商同任务兼容性实测记录（`jlc-dfm eval`） | 已完成 | 已完成 Google (`gemini-3.5-flash-lite`)、阿里云 (`qwen-plus`)、智谱 (`glm-4-flash`) `LIVE_API` 实测与 Token/成本统计，详见 [COMPATIBILITY.md](COMPATIBILITY.md) |
 
 ---
 
@@ -76,7 +76,7 @@ jlc-dfm-agent/
 ├── config/              # 多模型厂商接入模板（providers.example.yaml）
 ├── examples/            # 可运行测试工程（2层基准/可修复/微调/死锁/4层板）
 ├── scripts/             # 测试集生成与真实开源多层板压测脚本
-├── docs/                # 真实开源多层板压测报告（REAL_BOARD_BENCHMARK.md）
+├── docs/                # 真实开源多层板与官方 6 层板压测报告（REAL_BOARD_BENCHMARK.md / NATIVE_6LAYER_BENCHMARK.md）
 ├── demos/               # VHS 演示录制脚本（cli_demo.tape）
 ├── SKILL.md             # Agent Skill 规范文件
 ├── COMPATIBILITY.md     # 多模型厂商同版本兼容性实测记录
