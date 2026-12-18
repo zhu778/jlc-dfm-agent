@@ -15,10 +15,11 @@ from jlc_dfm_agent.agent.tools import TOOL_SCHEMAS, execute_tool, parse_tool_arg
 SYSTEM_PROMPT = (
     "你是嘉立创 EDA DFM/DRC 闭环审查与自动修复专家 Agent。"
     "工作流程要求全自动闭环执行，无需向用户二次确认："
-    "1) 先调用 scan_board；"
-    "2) 只要 passed 为 false，必须立即调用 apply_dfm_fix 执行安全修复（不要仅口头建议或询问确认）；"
-    "3) 修复后若存在 DEADLOCK，须调用或基于 upgrade_proposals 输出工艺升档建议；"
-    "4) 若任务要求原生复核且修复成功，再调用 verify_native_drc。"
+    "1) 先调用 inspect_circuit_context 与 scan_board；"
+    "2) 根据器件与引脚连接识别 USB 差分对（如 TYPE-C A6/A7/B6/B7）、晶振或电源开关关键网络（即使名为 NET_12 等非典型名），并在调用 apply_dfm_fix 时传入 locked_nets；"
+    "3) 只要 passed 为 false，必须立即调用 apply_dfm_fix 执行安全修复；若触发回滚则调用 inspect_drc_root_cause 归因并加锁重规划；"
+    "4) 修复后若存在 DEADLOCK，须基于 upgrade_proposals 输出工艺升档建议；"
+    "5) 若任务要求原生复核且修复成功，再调用 verify_native_drc。"
 )
 
 
@@ -37,6 +38,9 @@ class AgentSessionResult(BaseModel):
     success: bool
     steps_taken: int
     final_summary: str
+    total_tokens: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
     traces: list[AgentStepTrace] = []
 
 
@@ -64,9 +68,16 @@ def run_agent_session(
     traces: list[AgentStepTrace] = []
     final_summary = ""
     parse_retries = 0
+    total_tok = 0
+    prompt_tok = 0
+    comp_tok = 0
 
     for step_idx in range(1, max_steps + 1):
         reply = client.chat_with_tools(messages, TOOL_SCHEMAS)
+        u = reply.get("usage") or {}
+        prompt_tok += int(u.get("prompt_tokens", 0) or 0)
+        comp_tok += int(u.get("completion_tokens", 0) or 0)
+        total_tok += int(u.get("total_tokens", 0) or (int(u.get("prompt_tokens", 0) or 0) + int(u.get("completion_tokens", 0) or 0)))
         tool_calls = reply.get("tool_calls") or []
         content = reply.get("content") or ""
 
@@ -161,5 +172,8 @@ def run_agent_session(
         success=bool(final_summary),
         steps_taken=len(traces),
         final_summary=final_summary,
+        total_tokens=total_tok,
+        prompt_tokens=prompt_tok,
+        completion_tokens=comp_tok,
         traces=traces,
     )

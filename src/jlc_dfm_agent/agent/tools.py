@@ -17,6 +17,37 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "inspect_circuit_context",
+            "description": "读取器件清单、引脚与网络拓扑连接，用于语义识别 USB 差分对、晶振、电源开关等应锁定网络（即使网络名为 NET_12 等非典型名）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "project_dir": {"type": "string", "description": ".eprj3 工程目录路径"},
+                },
+                "required": ["project_dir"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "inspect_drc_root_cause",
+            "description": "根据坐标或网络名反查附近的器件、焊盘与走线，用于定位回滚或原生 DRC 报错的物理根因。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "project_dir": {"type": "string", "description": ".eprj3 工程目录路径"},
+                    "x_mm": {"type": "number", "description": "报错点 X 坐标 (mm)"},
+                    "y_mm": {"type": "number", "description": "报错点 Y 坐标 (mm)"},
+                    "net": {"type": "string", "description": "关联网络名称"},
+                },
+                "required": ["project_dir"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "scan_board",
             "description": "解析 .eprj3 工程并按指定嘉立创工艺档位运行精确几何 DFM 扫描，返回违规统计与坐标明细。",
             "parameters": {
@@ -101,6 +132,45 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
 
 def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     """Execute a registered tool deterministically and return a compact JSON-serializable dict."""
+    if name == "inspect_circuit_context":
+        proj = Path(arguments["project_dir"])
+        model = parse_eprj3(proj)
+        comp_pins: dict[str, list[dict[str, str]]] = {}
+        for pad in model.pads:
+            if pad.net:
+                comp_pins.setdefault(pad.designator, []).append({"pad": pad.pad_num, "net": pad.net})
+        ctx = []
+        for c in model.components:
+            ctx.append(
+                {
+                    "designator": c.designator,
+                    "value": c.value,
+                    "description": c.description[:80],
+                    "connected_pins": comp_pins.get(c.designator, [])[:16],
+                }
+            )
+        return {"project_name": model.project_name, "nets": model.nets, "components": ctx}
+
+    if name == "inspect_drc_root_cause":
+        proj = Path(arguments["project_dir"])
+        model = parse_eprj3(proj)
+        qx = arguments.get("x_mm")
+        qy = arguments.get("y_mm")
+        qnet = arguments.get("net")
+        nearby_pads = []
+        for p in model.pads:
+            if qnet and p.net == qnet:
+                nearby_pads.append(f"{p.designator}.{p.pad_num}({p.net})@({p.x_mm:.2f},{p.y_mm:.2f})")
+            elif qx is not None and qy is not None and ((p.x_mm - qx) ** 2 + (p.y_mm - qy) ** 2) <= 4.0:
+                nearby_pads.append(f"{p.designator}.{p.pad_num}({p.net})@({p.x_mm:.2f},{p.y_mm:.2f})")
+        nearby_tracks = [
+            f"{t.id}({t.net},w={t.width_mm:.3f}mm)"
+            for t in model.tracks
+            if (qnet and t.net == qnet)
+            or (qx is not None and qy is not None and ((t.x1_mm - qx) ** 2 + (t.y1_mm - qy) ** 2) <= 4.0)
+        ]
+        return {"nearby_pads": nearby_pads[:12], "nearby_tracks": nearby_tracks[:12]}
+
     if name == "scan_board":
         proj = Path(arguments["project_dir"])
         model = parse_eprj3(proj)

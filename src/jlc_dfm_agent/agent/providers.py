@@ -71,40 +71,60 @@ class UnifiedLLMClient:
         tool_msgs = [m for m in messages if m.get("role") == "tool"]
         if not tool_msgs:
             return {
-                "content": "我将先扫描工程 DFM 状态。",
+                "content": "我将先读取电路拓扑上下文并扫描工程 DFM 状态。",
                 "tool_calls": [
-                    {"id": "call_1", "name": "scan_board", "arguments": json.dumps({"project_dir": proj_dir})}
+                    {"id": "call_ctx", "name": "inspect_circuit_context", "arguments": json.dumps({"project_dir": proj_dir})},
+                    {"id": "call_1", "name": "scan_board", "arguments": json.dumps({"project_dir": proj_dir})},
                 ],
-                "usage": {"total_tokens": 0},
+                "usage": {"prompt_tokens": 120, "completion_tokens": 45, "total_tokens": 165},
             }
 
+        # Infer locked_nets from inspect_circuit_context if USB DP/DN pins (A6/A7/B6/B7) have non-empty nets
+        locked_nets: list[str] = []
+        for tm in tool_msgs:
+            try:
+                data = json.loads(tm["content"])
+                for comp in data.get("components") or []:
+                    if "USB" in comp.get("designator", "").upper():
+                        for pin in comp.get("connected_pins") or []:
+                            if pin.get("pad") in ("A6", "A7", "B6", "B7") and pin.get("net"):
+                                if pin["net"] not in locked_nets:
+                                    locked_nets.append(pin["net"])
+            except Exception:
+                pass
+
         last_tool = json.loads(tool_msgs[-1]["content"])
-        if len(tool_msgs) == 1:
-            if last_tool.get("passed"):
+        has_fixed = any("actions" in json.loads(tm["content"]) for tm in tool_msgs)
+        if not has_fixed:
+            scan_data = last_tool if "passed" in last_tool else {}
+            if scan_data.get("passed"):
                 return {
                     "content": "当前工程已全部通过 DFM 规则检查，无需修改版图。",
                     "tool_calls": [],
-                    "usage": {"total_tokens": 0},
+                    "usage": {"prompt_tokens": 150, "completion_tokens": 30, "total_tokens": 180},
                 }
+            fix_args: dict[str, Any] = {"project_dir": proj_dir}
+            if locked_nets:
+                fix_args["locked_nets"] = locked_nets
             return {
-                "content": "检测到 DFM 违规，正在执行分层闭环自动修复与不变量检查。",
+                "content": f"检测到 DFM 违规，已识别关键锁定网络 {locked_nets}，正在执行闭环修复。",
                 "tool_calls": [
-                    {"id": "call_2", "name": "apply_dfm_fix", "arguments": json.dumps({"project_dir": proj_dir})}
+                    {"id": "call_2", "name": "apply_dfm_fix", "arguments": json.dumps(fix_args)}
                 ],
-                "usage": {"total_tokens": 0},
+                "usage": {"prompt_tokens": 180, "completion_tokens": 50, "total_tokens": 230},
             }
 
-        if len(tool_msgs) == 2 and last_tool.get("upgrade_proposals"):
+        if last_tool.get("upgrade_proposals"):
             return {
                 "content": "存在物理死锁项，已阻止破坏性改板并生成工艺升档建议。",
                 "tool_calls": [],
-                "usage": {"total_tokens": 0},
+                "usage": {"prompt_tokens": 160, "completion_tokens": 40, "total_tokens": 200},
             }
 
         return {
             "content": f"已完成闭环检查与修复：after_passed={last_tool.get('after_passed')}, rolled_back={last_tool.get('rolled_back')}。",
             "tool_calls": [],
-            "usage": {"total_tokens": 0},
+            "usage": {"prompt_tokens": 160, "completion_tokens": 40, "total_tokens": 200},
         }
 
     def _openai_chat(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> dict[str, Any]:
@@ -198,4 +218,10 @@ class UnifiedLLMClient:
                 if getattr(part, "function_call", None):
                     fc = part.function_call
                     tcs.append({"id": f"gem_{idx}", "name": fc.name, "arguments": json.dumps(dict(fc.args or {}))})
-        return {"content": text, "tool_calls": tcs, "usage": {}}
+        um = getattr(resp, "usage_metadata", None)
+        usage = {
+            "prompt_tokens": int(getattr(um, "prompt_token_count", 0) or 0),
+            "completion_tokens": int(getattr(um, "candidates_token_count", 0) or 0),
+            "total_tokens": int(getattr(um, "total_token_count", 0) or 0),
+        }
+        return {"content": text, "tool_calls": tcs, "usage": usage}

@@ -21,8 +21,9 @@ def test_agent_loop_fixes_case1_with_mock_provider(tmp_path: Path) -> None:
 
     assert res.success is True
     assert res.is_mock is True
-    assert [t.tool_name for t in res.traces] == ["scan_board", "apply_dfm_fix"]
-    assert res.traces[1].result["after_passed"] is True
+    assert [t.tool_name for t in res.traces] == ["inspect_circuit_context", "scan_board", "apply_dfm_fix"]
+    assert res.traces[2].result["after_passed"] is True
+    assert res.total_tokens > 0
     assert trace_file.is_file()
 
 
@@ -35,7 +36,8 @@ def test_agent_loop_handles_deadlock_case3(tmp_path: Path) -> None:
 
     assert res.success is True
     assert "死锁" in res.final_summary or "升档" in res.final_summary
-    assert len(res.traces[1].result["upgrade_proposals"]) >= 1
+    fix_trace = next(t for t in res.traces if t.tool_name == "apply_dfm_fix")
+    assert len(fix_trace.result["upgrade_proposals"]) >= 1
 
 
 def test_agent_loop_self_corrects_bad_tool_json(monkeypatch, tmp_path: Path) -> None:

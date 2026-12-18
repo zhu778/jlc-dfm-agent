@@ -151,7 +151,50 @@ def generate_case4_4layer_board() -> Path:
     return dest
 
 
+def generate_case5_agent_semantic_lock() -> Path:
+    """Case 5 (06_agent_semantic_lock): Non-obvious USB DP/DN nets (NET_12/NET_13) + ordinary SIG_GPIO thin trace."""
+    dest = _copy_base("06_agent_semantic_lock")
+    model = parse_eprj3(dest)
+    editor = Epcb2Editor(model.pcb_file)
+
+    usb1 = next(c for c in model.components if c.designator == "USB1")
+    # Bind USB1 pads A6 and A7 to disguised net names NET_12 and NET_13 in PAD_NET
+    editor._lines.append((
+        {"type": "PAD_NET", "ticket": 9830, "id": f"PAD_NET,{usb1.id},A6,e30"},
+        {"partitionId": "", "padNet": "NET_12", "padLen": None, "propagationDelay": None, "attrsMap": {}},
+        "",
+    ))
+    editor._lines.append((
+        {"type": "PAD_NET", "ticket": 9831, "id": f"PAD_NET,{usb1.id},A7,e28"},
+        {"partitionId": "", "padNet": "NET_13", "padLen": None, "propagationDelay": None, "attrsMap": {}},
+        "",
+    ))
+    # Inject thin 3.5mil tracks for NET_12, NET_13 (should be locked!) and SIG_GPIO (should be fixed!)
+    for tid, net, y_mil in [
+        ("case5_usb_dp", "NET_12", -310),
+        ("case5_usb_dn", "NET_13", -330),
+        ("case5_gpio",   "SIG_GPIO", -360),
+    ]:
+        editor._lines.append((
+            {"type": "LINE", "ticket": 9832, "id": tid},
+            {
+                "partitionId": "", "groupId": 0, "netName": net, "layerId": 1,
+                "startX": 700, "startY": y_mil, "endX": 1000, "endY": y_mil,
+                "width": 3.5, "locked": False, "zIndex": -1,
+            },
+            "",
+        ))
+    editor.save()
+    return dest
+
+
 if __name__ == "__main__":
-    for fn in (generate_case1_fixable, generate_case2_spacing_nudge, generate_case3_deadlock, generate_case4_4layer_board):
+    for fn in (
+        generate_case1_fixable,
+        generate_case2_spacing_nudge,
+        generate_case3_deadlock,
+        generate_case4_4layer_board,
+        generate_case5_agent_semantic_lock,
+    ):
         p = fn()
         print("Generated:", p)
