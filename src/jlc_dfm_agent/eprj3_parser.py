@@ -176,6 +176,13 @@ def _parse_epcb2_segments(path: Path) -> list[_DocSegment]:
 
 
 def _extract_poly_points(path_arr: list[Any]) -> tuple[list[tuple[float, float]], bool]:
+    if path_arr and path_arr[0] == "R" and len(path_arr) >= 5:
+        x = float(path_arr[1]) * MM_PER_MIL
+        y = float(path_arr[2]) * MM_PER_MIL
+        w = float(path_arr[3]) * MM_PER_MIL
+        h = float(path_arr[4]) * MM_PER_MIL
+        # R's y is top edge (y-up doc space): rect spans y in [y-h, y]
+        return [(x, y), (x + w, y), (x + w, y - h), (x, y - h), (x, y)], True
     pts: list[tuple[float, float]] = []
     i = 0
     while i < len(path_arr):
@@ -196,7 +203,7 @@ def _extract_poly_points(path_arr: list[Any]) -> tuple[list[tuple[float, float]]
 
 def _transform_point(lx: float, ly: float, cx: float, cy: float, angle_deg: float, mirrored: bool) -> tuple[float, float]:
     if mirrored:
-        lx = -lx
+        ly = -ly
     rad = math.radians(angle_deg)
     ca, sa = math.cos(rad), math.sin(rad)
     gx = cx + lx * ca - ly * sa
@@ -429,7 +436,8 @@ def parse_eprj3(project_dir: str | Path) -> PcbModel:
                 w_mm = float(dpad.get("width", 0.0)) * MM_PER_MIL
                 h_mm = float(dpad.get("height", 0.0)) * MM_PER_MIL
                 pad_type = str(dpad.get("padType") or "RECT")
-                pad_ang = float(fp_inner.get("padAngle", 0.0)) + comp.angle_deg
+                raw_pad_ang = float(fp_inner.get("padAngle", 0.0))
+                pad_ang = (-raw_pad_ang if mirrored else raw_pad_ang) + comp.angle_deg
                 hole = fp_inner.get("hole") or {}
                 hole_mm = float(hole.get("width", 0.0)) * MM_PER_MIL
                 pad_layer = _flip_layer(_layer_id(fp_inner.get("layerId", 1)), mirrored)

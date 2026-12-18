@@ -23,10 +23,24 @@ def find_easyeda_viewer(viewer_repo: str | Path | None = None) -> Path:
     return cand
 
 
+def _resolve_doc_name(eprj3_dir: str | Path, doc_name: str | None) -> str:
+    if doc_name:
+        return doc_name
+    pcb_dir = Path(eprj3_dir).resolve() / "pcb"
+    if pcb_dir.is_dir():
+        epcbs = sorted(pcb_dir.glob("*.epcb2"))
+        for p in epcbs:
+            if p.stem == "PCB1":
+                return "PCB1"
+        if epcbs:
+            return epcbs[0].stem
+    return "PCB1"
+
+
 def export_pcb_png(
     eprj3_dir: str | Path,
     out_png: str | Path,
-    doc_name: str = "PCB1",
+    doc_name: str | None = None,
     viewer_repo: str | Path | None = None,
     browsers_root: str | Path | None = None,
     width: int = 1200,
@@ -35,6 +49,7 @@ def export_pcb_png(
     """Render an .eprj3 PCB document to PNG using easyeda-viewer headless export."""
     viewer = find_easyeda_viewer(viewer_repo)
     chrome = find_playwright_chromium(browsers_root)
+    resolved_doc = _resolve_doc_name(eprj3_dir, doc_name)
     out_path = Path(out_png).resolve()
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -48,7 +63,7 @@ def export_pcb_png(
         str(viewer / "scripts" / "export.mjs"),
         str(Path(eprj3_dir).resolve()),
         "--doc",
-        doc_name,
+        resolved_doc,
         "--out",
         str(out_path),
         "--width",
