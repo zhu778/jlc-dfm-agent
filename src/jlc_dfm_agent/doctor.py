@@ -81,6 +81,12 @@ def run_doctor() -> list[ToolCheck]:
         ]
     )
     lceda_ver = _run_version(lceda_exe, ["--help"]) if lceda_exe else None
+    lceda_doc = _run_version(lceda_exe, ["doctor"]) if lceda_exe else None
+    lceda_note = ""
+    if not lceda_exe:
+        lceda_note = "Set JLCEDA_PRO_EXE or add lceda-pro to PATH"
+    elif lceda_doc:
+        lceda_note = "lceda-pro doctor: OK"
     checks.append(
         ToolCheck(
             name="JLCEDA Pro CLI",
@@ -88,7 +94,7 @@ def run_doctor() -> list[ToolCheck]:
             ok=lceda_exe is not None,
             path=lceda_exe,
             version=lceda_ver,
-            note="" if lceda_exe else "Set JLCEDA_PRO_EXE or add lceda-pro to PATH",
+            note=lceda_note,
         )
     )
 

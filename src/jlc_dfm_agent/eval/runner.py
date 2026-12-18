@@ -25,6 +25,7 @@ class CaseEvalResult(BaseModel):
     passed: bool
     steps_taken: int
     duration_ms: int
+    total_tokens: int = 0
     detail: str
 
 
@@ -35,6 +36,9 @@ class VendorEvalResult(BaseModel):
     cases_passed: int
     cases_total: int
     pass_rate: float
+    total_tokens: int = 0
+    avg_tokens_per_board: int = 0
+    est_cost_cny: float = 0.0
     case_results: list[CaseEvalResult] = []
 
 
@@ -120,7 +124,12 @@ def _evaluate_case(case_name: str, case_dir: Path, spec: ProviderSpec) -> CaseEv
             detail = "闭环修复且不变量校验 PASS" if ok else "未完成闭环修复"
 
         return CaseEvalResult(
-            case_name=case_name, passed=ok, steps_taken=sess.steps_taken, duration_ms=dur_ms, detail=detail
+            case_name=case_name,
+            passed=ok,
+            steps_taken=sess.steps_taken,
+            duration_ms=dur_ms,
+            total_tokens=sess.total_tokens,
+            detail=detail,
         )
 
 
@@ -179,6 +188,10 @@ def run_eval_suite(
             print(f"  [{spec.vendor}/{spec.model}] {name}: {'PASS' if r.passed else 'FAIL'} ({r.duration_ms}ms) - {r.detail}", flush=True)
             c_res.append(r)
         passed_cnt = sum(1 for c in c_res if c.passed)
+        tot_tok = sum(c.total_tokens for c in c_res)
+        avg_tok = int(tot_tok / max(1, len(c_res)))
+        # Conservative blended cost estimate (~0.002 CNY per 1k tokens for low-cost / free-tier models)
+        est_cost = 0.0 if ("flash" in run_spec.model or exec_mode != "LIVE_API") else round(tot_tok * 0.000002, 4)
         vendor_results.append(
             VendorEvalResult(
                 vendor=spec.vendor,
@@ -187,6 +200,9 @@ def run_eval_suite(
                 cases_passed=passed_cnt,
                 cases_total=len(cases),
                 pass_rate=round(passed_cnt / max(1, len(cases)), 4),
+                total_tokens=tot_tok,
+                avg_tokens_per_board=avg_tok,
+                est_cost_cny=est_cost,
                 case_results=c_res,
             )
         )
@@ -211,16 +227,17 @@ def render_compatibility_md(report: EvalSuiteReport) -> str:
         "",
         "## 一、真实 API 实测记录 (`LIVE_API`)",
         "",
-        "| 厂商 | 模型名称与版本 | 状态 | 通过用例 | 通过率 |",
-        "| :--- | :--- | :--- | :--- | :--- |",
+        "| 厂商 | 模型名称与版本 | 状态 | 通过用例 | 通过率 | 单板均值 Token | 估算成本 (元) |",
+        "| :--- | :--- | :--- | :--- | :--- | :---: | :---: |",
     ]
     live_rows = [v for v in report.vendors if v.execution_mode == "LIVE_API"]
     if not live_rows:
-        lines.append("| (暂未配置真实 API Key) | - | `SKIPPED_NO_KEY` | 0/4 | 0% |")
+        lines.append("| (暂未配置真实 API Key) | - | `SKIPPED_NO_KEY` | 0/4 | 0% | - | - |")
     else:
         for v in live_rows:
             lines.append(
-                f"| `{v.vendor}` | `{v.model}` | `{v.execution_mode}` | {v.cases_passed}/{v.cases_total} | {v.pass_rate*100:.0f}% |"
+                f"| `{v.vendor}` | `{v.model}` | `{v.execution_mode}` | {v.cases_passed}/{v.cases_total} | "
+                f"{v.pass_rate*100:.0f}% | {v.avg_tokens_per_board} | ¥{v.est_cost_cny:.4f} |"
             )
 
     lines.extend([
