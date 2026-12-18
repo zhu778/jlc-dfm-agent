@@ -114,11 +114,31 @@ class UnifiedLLMClient:
                 "usage": {"prompt_tokens": 180, "completion_tokens": 50, "total_tokens": 230},
             }
 
-        if last_tool.get("upgrade_proposals"):
+        has_root_cause = any("nearby_tracks" in json.loads(tm["content"]) for tm in tool_msgs)
+        if has_root_cause:
             return {
-                "content": "存在物理死锁项，已阻止破坏性改板并生成工艺升档建议。",
+                "content": "已完成根因定位与安全隔离：独立违规已修复，物理死锁区已保护并输出工艺升档建议。",
                 "tool_calls": [],
                 "usage": {"prompt_tokens": 160, "completion_tokens": 40, "total_tokens": 200},
+            }
+
+        if last_tool.get("upgrade_proposals") or last_tool.get("rolled_back"):
+            first_dl = (last_tool.get("upgrade_proposals") or [{}])[0]
+            dl_net = ""
+            for act in last_tool.get("actions") or []:
+                if act.get("status") == "DEADLOCK" and act.get("net"):
+                    dl_net = act["net"]
+                    break
+            return {
+                "content": "检测到死锁或回滚冲突，正在调用 inspect_drc_root_cause 定位根因以重规划。",
+                "tool_calls": [
+                    {
+                        "id": "call_rc",
+                        "name": "inspect_drc_root_cause",
+                        "arguments": json.dumps({"project_dir": proj_dir, "net": dl_net or first_dl.get("rule_id", "")}),
+                    }
+                ],
+                "usage": {"prompt_tokens": 170, "completion_tokens": 45, "total_tokens": 215},
             }
 
         return {

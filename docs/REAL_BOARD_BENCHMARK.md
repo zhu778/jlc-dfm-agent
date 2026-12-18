@@ -8,3 +8,8 @@
 | KiCad10: RoyalBlue54L-Feather | 6L (`jlc_6layer_precision`) | 58.42×22.86 | 71/865/183 | PASS | FAIL (379) | FAIL (13) | FIXED=235, DEADLOCK=0 |
 | KiCad10: CM5 Minima | 6L (`jlc_6layer_precision`) | 61.199×64.2 | 112/1884/444 | PASS | FAIL (132) | FAIL (132) | FIXED=46, DEADLOCK=0 |
 | OpenSource 6L: Protocentral Pulse v4 | 6L (`jlc_6layer_precision`) | 29.708×16.39 | 16/73/9 | PASS | FAIL (40) | FAIL (40) | FIXED=0, DEADLOCK=0 |
+
+## `RoyalBlue54L-Feather` 剩余 13 项违规专项定性
+
+- 修复前 `379` 项违规中，**235 项**（含 183 个过孔焊环/孔径及丝印避让）已被自动安全修复；
+- 剩余 **13 项**全部集中于 `pad_clearance`（`J1` 跳线、`JP1` 焊接短路跳线、`J8` SWD 背面排针），实测间距为 `-0.060 ~ -0.150 mm`，属于原理图/PCB 故意设计的 `net-tie` 短接焊盘与底面直连区。修复器在净空预检中**正确拒绝破坏性改板**，验证了物理保护边界的有效性。

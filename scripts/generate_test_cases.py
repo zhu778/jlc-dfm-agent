@@ -188,6 +188,31 @@ def generate_case5_agent_semantic_lock() -> Path:
     return dest
 
 
+def generate_case6_rollback_replan() -> Path:
+    """Case 6 (07_agent_rollback_replan): Fixable aux traces + dense conflicting pair requiring root-cause lock & replan."""
+    dest = _copy_base("07_agent_rollback_replan")
+    model = parse_eprj3(dest)
+    editor = Epcb2Editor(model.pcb_file)
+
+    for tid, net, y_mil in [
+        ("case6_aux1",    "SIG_AUX1",    -295),
+        ("case6_aux2",    "SIG_AUX2",    -315),
+        ("case6_dense_a", "SIG_DENSE_A", -340),
+        ("case6_dense_b", "SIG_DENSE_B", -346),
+    ]:
+        editor._lines.append((
+            {"type": "LINE", "ticket": 9840, "id": tid},
+            {
+                "partitionId": "", "groupId": 0, "netName": net, "layerId": 1,
+                "startX": 700, "startY": y_mil, "endX": 1000, "endY": y_mil,
+                "width": 3.5, "locked": False, "zIndex": -1,
+            },
+            "",
+        ))
+    editor.save()
+    return dest
+
+
 if __name__ == "__main__":
     for fn in (
         generate_case1_fixable,
@@ -195,6 +220,7 @@ if __name__ == "__main__":
         generate_case3_deadlock,
         generate_case4_4layer_board,
         generate_case5_agent_semantic_lock,
+        generate_case6_rollback_replan,
     ):
         p = fn()
         print("Generated:", p)
