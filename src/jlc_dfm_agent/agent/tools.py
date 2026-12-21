@@ -18,7 +18,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "inspect_circuit_context",
-            "description": "读取器件清单、引脚与网络拓扑连接，用于语义识别 USB 差分对、晶振、电源开关等应锁定网络（即使网络名为 NET_12 等非典型名）。",
+            "description": "读取器件清单、引脚与网络拓扑连接，用于语义识别阻抗受控的 USB 差分对（如 TYPE-C A6/A7/B6/B7）、晶振或射频网络（即使网络名为 NET_12 等非典型名）。注意：普通电源/地（VBUS/GND/+5V）无需锁定。",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -76,7 +76,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                     "locked_nets": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "锁定不可修改的网络名列表",
+                        "description": "仅锁定阻抗受控的高速差分对（如 USB DP/DN）、晶振或射频网络名列表；切勿传入 VBUS/GND/+5V 等普通电源地网络",
                     },
                 },
                 "required": ["project_dir"],
@@ -149,7 +149,12 @@ def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
                     "connected_pins": comp_pins.get(c.designator, [])[:16],
                 }
             )
-        return {"project_name": model.project_name, "nets": model.nets, "components": ctx}
+        return {
+            "project_name": model.project_name,
+            "net_count": len(model.nets),
+            "components": ctx,
+            "lock_policy": "仅锁定实际连接到 USB DP/DN(A6/A7/B6/B7)、晶振或射频天线的网络；若无此类连接，apply_dfm_fix 的 locked_nets 必须传空列表 []。",
+        }
 
     if name == "inspect_drc_root_cause":
         proj = Path(arguments["project_dir"])
