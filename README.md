@@ -98,7 +98,7 @@ pytest -v
 | `examples/07_agent_rollback_replan` | 冲突回滚与归因重规划 | `jlc-dfm agent examples/07_agent_rollback_replan --vendor mock` | 调用 `inspect_drc_root_cause` 归因，修复可调网络 `SIG_AUX1/2`，死锁网络标记 `DEADLOCK` |
 
 ### 真实多层板与官方 6 层板压测报告
-- **官方 6 层板示例（`pix-esp32-p4`）**：`38.0 x 30.0 mm`、134 器件、1749 走线、237 过孔，原生 `PCB_Drc` `PASS (categories=0)`，自动修复 4 处丝印压焊盘并生成前后视觉对照图，详见 [docs/NATIVE_6LAYER_BENCHMARK.md](docs/NATIVE_6LAYER_BENCHMARK.md)。
+- **4 块真实嘉立创专业版开源板卡盲测（4/6/10 层）**：覆盖官方 6 层板 [`pix-esp32-p4`](docs/NATIVE_6LAYER_BENCHMARK.md)、`立创·实战派ESP32-S3`（95 处丝印自动修复、原生 DRC `0` 报错）、`ESP-HDMI-Bridge`（4 块 GND 铺铜自动内缩）与 10 层 `立创·泰山派3M (RK3576)` 主板（947 器件 / 24,122 走线，3.02s 完成解析扫描），详见 [docs/NATIVE_PRO_BOARDS_BENCHMARK.md](docs/NATIVE_PRO_BOARDS_BENCHMARK.md)。
 - **真实开源 KiCad 多层板压测**：覆盖 `StickHub`、`RoyalBlue54L-Feather`（6 层）、`CM5 Minima`、`Protocentral Pulse v4`，详见 [docs/REAL_BOARD_BENCHMARK.md](docs/REAL_BOARD_BENCHMARK.md)。
 - **多模型厂商同版本实测记录**：Google (`gemini-3.5-flash-lite`)、阿里云 (`qwen-plus`)、智谱 (`glm-4-flash`) 均已实测 **4/4 (100%)**，含单板 Token 与估算成本统计，详见 [COMPATIBILITY.md](COMPATIBILITY.md)。
 

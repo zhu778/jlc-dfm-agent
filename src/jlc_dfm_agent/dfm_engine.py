@@ -143,9 +143,27 @@ def run_dfm_scan(model: PcbModel, profile: ProcessProfile) -> DfmReport:
     """Run all DFM checks on a parsed PcbModel against a JLCPCB ProcessProfile."""
     metrics: list[MetricResult] = []
 
-    # 1. Board outline check
+    # 1. Board outline check (supports closed POLY and chained multi-segment LINE/ARC outlines)
+    board_poly: Polygon | None = None
     closed_polys = [o for o in model.outlines if o.closed and len(o.points_mm) >= 4]
-    board_poly: Polygon | None = Polygon(closed_polys[0].points_mm) if closed_polys else None
+    if closed_polys:
+        cands = [Polygon(o.points_mm) for o in closed_polys]
+        valid = [p for p in cands if not p.is_empty and p.area > 0]
+        if valid:
+            board_poly = max(valid, key=lambda p: p.area)
+    if board_poly is None and model.outlines:
+        from shapely.ops import polygonize
+
+        segs = []
+        for o in model.outlines:
+            pts = [(round(x, 2), round(y, 2)) for x, y in o.points_mm]
+            for idx in range(len(pts) - 1):
+                if pts[idx] != pts[idx + 1]:
+                    segs.append(LineString([pts[idx], pts[idx + 1]]))
+        if segs:
+            polys = [p for p in polygonize(segs) if not p.is_empty and p.area > 0]
+            if polys:
+                board_poly = max(polys, key=lambda p: p.area)
     board_size: tuple[float, float] | None = None
     if model.board_bbox_mm:
         x0, y0, x1, y1 = model.board_bbox_mm

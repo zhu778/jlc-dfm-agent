@@ -11,7 +11,7 @@ from typing import Any
 from pydantic import BaseModel
 
 MM_PER_MIL = 0.0254
-COPPER_LAYER_IDS = {1, 2, 15, 16, 17, 18}
+COPPER_LAYER_IDS = {1, 2} | set(range(15, 47))
 OUTLINE_LAYER_ID = 11
 MULTI_LAYER_ID = 12
 
@@ -176,6 +176,8 @@ def _parse_epcb2_segments(path: Path) -> list[_DocSegment]:
 
 
 def _extract_poly_points(path_arr: list[Any]) -> tuple[list[tuple[float, float]], bool]:
+    if path_arr and isinstance(path_arr[0], list):
+        path_arr = path_arr[0]
     if path_arr and path_arr[0] == "R" and len(path_arr) >= 5:
         x = float(path_arr[1]) * MM_PER_MIL
         y = float(path_arr[2]) * MM_PER_MIL
@@ -189,14 +191,16 @@ def _extract_poly_points(path_arr: list[Any]) -> tuple[list[tuple[float, float]]
         tok = path_arr[i]
         if isinstance(tok, str):
             i += 1
+            if tok in ("ARC", "CARC") and i < len(path_arr) and isinstance(path_arr[i], (int, float)):
+                i += 1  # skip leading sweep angle in EasyEDA Pro ARC/CARC path
             continue
         if i + 1 < len(path_arr) and isinstance(tok, (int, float)) and isinstance(path_arr[i + 1], (int, float)):
             pts.append((float(tok) * MM_PER_MIL, float(path_arr[i + 1]) * MM_PER_MIL))
             i += 2
         else:
             i += 1
-    closed = len(pts) >= 3 and math.isclose(pts[0][0], pts[-1][0], abs_tol=1e-4) and math.isclose(
-        pts[0][1], pts[-1][1], abs_tol=1e-4
+    closed = len(pts) >= 3 and math.isclose(pts[0][0], pts[-1][0], abs_tol=1e-3) and math.isclose(
+        pts[0][1], pts[-1][1], abs_tol=1e-3
     )
     return pts, closed
 
@@ -363,7 +367,9 @@ def parse_eprj3(project_dir: str | Path) -> PcbModel:
                 if pts_mm:
                     outlines.append(OutlinePoly(id=rid, points_mm=pts_mm, closed=closed))
 
-        elif rtype in ("POUR", "REGION"):
+        elif rtype in ("POUR", "POURED", "FILL", "REGION"):
+            if rtype == "REGION" and str(inner.get("regionType") or "").upper() == "PROHIBIT":
+                continue
             lid = _layer_id(inner.get("layerId", 0))
             if lid in COPPER_LAYER_IDS:
                 net = str(inner.get("netName") or "")
@@ -422,14 +428,21 @@ def parse_eprj3(project_dir: str | Path) -> PcbModel:
         # Affine-expand FOOTPRINT PADs into global PCB coordinates
         if fp_uuid and fp_uuid in footprints:
             mirrored = comp.layer_id == 2
+            fp_origin_x = 0.0
+            fp_origin_y = 0.0
+            for fp_outer, fp_inner in footprints[fp_uuid]:
+                if fp_outer.get("type") == "CANVAS":
+                    fp_origin_x = float(fp_inner.get("originX", 0.0))
+                    fp_origin_y = float(fp_inner.get("originY", 0.0))
+                    break
             for fp_outer, fp_inner in footprints[fp_uuid]:
                 if fp_outer.get("type") != "PAD":
                     continue
                 pad_id = f"{rid}.{fp_outer.get('id', '')}"
                 pad_num = str(fp_inner.get("num") or "")
                 net = pad_nets.get((rid, pad_num), str(fp_inner.get("netName") or ""))
-                lx = float(fp_inner.get("centerX", 0.0)) * MM_PER_MIL
-                ly = float(fp_inner.get("centerY", 0.0)) * MM_PER_MIL
+                lx = (float(fp_inner.get("centerX", 0.0)) - fp_origin_x) * MM_PER_MIL
+                ly = (float(fp_inner.get("centerY", 0.0)) - fp_origin_y) * MM_PER_MIL
                 gx, gy = _transform_point(lx, ly, comp.x_mm, comp.y_mm, comp.angle_deg, mirrored)
 
                 dpad = fp_inner.get("defaultPad") or {}
