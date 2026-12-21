@@ -60,13 +60,58 @@ jlc-dfm agent examples/02_case1_fixable --vendor mock --model mock-react-v1
 # 运行多模型同版本评测并生成 COMPATIBILITY.md
 jlc-dfm eval --mode mock
 
-# 运行单元测试（含 JLCEDA Pro 原生 DRC 与 easyeda-viewer 无头渲染测试）
+# 启动 MCP Server（stdio JSON-RPC 2.0，供 Claude Code / Cursor / Antigravity 直接接入）
+jlc-dfm mcp
+
+# 运行单元测试（含 JLCEDA Pro 原生 DRC、easyeda-viewer 无头渲染与 MCP 协议测试）
 pytest -v
+```
+
+### 3. MCP Server 一键接入（Claude Code / Cursor / Antigravity）
+在宿主客户端的 MCP 配置中添加以下条目即可直接调用全部 7 个确定性 EDA/DFM 工具（`inspect_circuit_context`、`inspect_drc_root_cause`、`scan_board`、`apply_dfm_fix`、`propose_craft_upgrade`、`verify_native_drc`、`rollback_snapshot`）：
+
+```json
+{
+  "mcpServers": {
+    "jlc-dfm-agent": {
+      "command": "jlc-dfm",
+      "args": ["mcp"]
+    }
+  }
+}
 ```
 
 ---
 
-## 四、目录结构
+## 四、内置测试案例与逐项复现预期结果
+
+仓库内置 **7 个可运行 `.eprj3` 工程**（位于 `examples/`），覆盖 2 层/4 层、常规修复、间距微调、物理死锁工艺升档、语义锁网与回滚重规划：
+
+| 案例目录 | 测试场景 | 运行命令 | 预期结果 |
+| :--- | :--- | :--- | :--- |
+| `examples/01_ne555_breathing_led` | 2 层基准板（零误改） | `jlc-dfm scan examples/01_ne555_breathing_led` | `passed=True`，0 项硬违规，Agent 零误改退出 |
+| `examples/02_case1_fixable` | 细线宽 + 小过孔/焊环 | `jlc-dfm fix examples/02_case1_fixable --verify-native -o outputs/case1` | 修复前 `FAIL` → 修复后 `PASS`，4 道不变量 `PASS`，原生 `PCB_Drc` `PASS (categories=0)` |
+| `examples/03_case2_spacing_nudge` | 线间安全间距违规 | `jlc-dfm fix examples/03_case2_spacing_nudge -o outputs/case2` | Tier 2 间距微调消除 `min_trace_clearance`，修复后 `PASS` |
+| `examples/04_case3_deadlock_upgrade` | 过孔焊环与间距物理死锁 | `jlc-dfm fix examples/04_case3_deadlock_upgrade -o outputs/case3` | 识别 `DEADLOCK` 不强改，自动输出最低成本工艺升档建议（如升级至 `jlc_4layer_standard` / `jlc_6layer_precision`） |
+| `examples/05_4layer_board` | 4 层板自动识别与内层规则 | `jlc-dfm fix examples/05_4layer_board -o outputs/case5` | 自动匹配 `jlc_4layer_standard`，修复内层线宽与间距违规至 `PASS` |
+| `examples/06_agent_semantic_lock` | 非典型名 USB 差分对语义锁网 | `jlc-dfm agent examples/06_agent_semantic_lock --vendor mock` | 识别 TYPE-C `A6/A7` 连接的 `NET_12`/`NET_13` 并锁定（`SKIPPED_LOCKED`），仅修复普通信号 `SIG_GPIO` |
+| `examples/07_agent_rollback_replan` | 冲突回滚与归因重规划 | `jlc-dfm agent examples/07_agent_rollback_replan --vendor mock` | 调用 `inspect_drc_root_cause` 归因，修复可调网络 `SIG_AUX1/2`，死锁网络标记 `DEADLOCK` |
+
+### 真实多层板与官方 6 层板压测报告
+- **官方 6 层板示例（`pix-esp32-p4`）**：`38.0 x 30.0 mm`、134 器件、1749 走线、237 过孔，原生 `PCB_Drc` `PASS (categories=0)`，自动修复 4 处丝印压焊盘并生成前后视觉对照图，详见 [docs/NATIVE_6LAYER_BENCHMARK.md](docs/NATIVE_6LAYER_BENCHMARK.md)。
+- **真实开源 KiCad 多层板压测**：覆盖 `StickHub`、`RoyalBlue54L-Feather`（6 层）、`CM5 Minima`、`Protocentral Pulse v4`，详见 [docs/REAL_BOARD_BENCHMARK.md](docs/REAL_BOARD_BENCHMARK.md)。
+- **多模型厂商同版本实测记录**：Google (`gemini-3.5-flash-lite`)、阿里云 (`qwen-plus`)、智谱 (`glm-4-flash`) 均已实测 **4/4 (100%)**，含单板 Token 与估算成本统计，详见 [COMPATIBILITY.md](COMPATIBILITY.md)。
+
+---
+
+## 五、现有限制与使用边界
+1. **依赖本地桌面客户端**：`verify_native_drc` 与 `lceda-pro doctor` 需要 Windows 本地安装 **嘉立创 EDA 专业版 `4.1.70+`**（实测 `4.1.128`），纯网页版无法替代。
+2. **仅做安全几何调整，不替代全自动重布线**：面对高密度 BGA 扇出或物理死锁，工具优先触发原子回滚并给出工艺升档建议，不会盲目破坏电气连接。
+3. **不覆盖电磁/热仿真与 3D 渲染**：遵循嘉立创 CLI 能力边界，当前聚焦板级 DFM 几何规则、语义锁网、安全修复与原生 DRC 闭环验证。
+
+---
+
+## 六、目录结构
 
 ```text
 jlc-dfm-agent/
@@ -76,7 +121,7 @@ jlc-dfm-agent/
 ├── config/              # 多模型厂商接入模板（providers.example.yaml）
 ├── examples/            # 可运行测试工程（2层基准/可修复/微调/死锁/4层板）
 ├── scripts/             # 测试集生成与真实开源多层板压测脚本
-├── docs/                # 真实开源多层板与官方 6 层板压测报告（REAL_BOARD_BENCHMARK.md / NATIVE_6LAYER_BENCHMARK.md）
+├── docs/                # 压测报告与官方文档（REAL_BOARD_BENCHMARK.md / NATIVE_6LAYER_BENCHMARK.md / OFFICIAL_CONTEST_GUIDE.md）
 ├── demos/               # VHS 演示录制脚本（cli_demo.tape）
 ├── SKILL.md             # Agent Skill 规范文件
 ├── COMPATIBILITY.md     # 多模型厂商同版本兼容性实测记录

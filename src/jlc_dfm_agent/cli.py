@@ -245,3 +245,15 @@ def eval_cmd(
             f"[bold]{v.vendor}[/bold] ({v.model}) [{v.execution_mode}]: "
             f"{v.cases_passed}/{v.cases_total} ({v.pass_rate*100:.0f}%)"
         )
+
+
+@app.command()
+def mcp() -> None:
+    """Start Model Context Protocol (MCP) stdio server exposing all 7 DFM tools."""
+    from jlc_dfm_agent.mcp_server import serve_stdio
+
+    serve_stdio()
+
+
+if __name__ == "__main__":
+    app()
