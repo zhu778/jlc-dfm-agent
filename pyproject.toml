@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "jlc-dfm-agent"
-version = "0.1.0"
+version = "0.6.0-beta"
 description = "基于嘉立创 EDA CLI 与 .eprj3 工程的 AI 辅助 DFM/DRC 闭环审查与自动修复 Agent"
 readme = "README.md"
 requires-python = ">=3.11"

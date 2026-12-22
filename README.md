@@ -43,13 +43,15 @@
 # 创建虚拟环境并安装（支持从本地 wheelhouse 离线安装）
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-pip install -e ".[dev]"
+# 安装（含 dev 测试与多模型 llm 适配器；仅离线运行可改为 pip install -e ".[dev]"）
+pip install -e ".[dev,llm]"
 
 # 运行环境自检
 jlc-dfm doctor
 
-# 扫描 .eprj3 工程 DFM 违规
+# 扫描 .eprj3 工程或直接扫描从立创开源广场导出的 .epro2 单文件
 jlc-dfm scan examples/02_case1_fixable
+jlc-dfm unpack board.epro2 -o ./board_eprj3   # 解包为可编辑 .eprj3 目录
 
 # 执行分层闭环自动修复 + 嘉立创原生 DRC 复核 + 导出视觉对照报告
 jlc-dfm fix examples/02_case1_fixable --verify-native --visual-diff -o outputs/case1

@@ -66,12 +66,24 @@ def doctor(
 
 
 @app.command()
+def unpack(
+    epro2_file: Path = typer.Argument(..., exists=True, dir_okay=False, help="嘉立创 EDA 专业版 .epro2 工程文件"),
+    out_dir: Path = typer.Option(..., "--out", "-o", help="输出的 .eprj3 工程目录路径"),
+) -> None:
+    """Unpack an EasyEDA Pro .epro2 archive into an editable .eprj3 folder project."""
+    from jlc_dfm_agent.epro2_converter import unpack_epro2_to_eprj3
+
+    dst = unpack_epro2_to_eprj3(epro2_file, out_dir)
+    console.print(f"[green]解包完成:[/green] {epro2_file.name} -> {dst}")
+
+
+@app.command()
 def scan(
-    project_dir: Path = typer.Argument(..., exists=True, file_okay=False, help=".eprj3 工程目录路径"),
+    project_dir: Path = typer.Argument(..., exists=True, help=".eprj3 工程目录路径或 .epro2 单文件"),
     profile: str | None = typer.Option(None, "--profile", "-p", help="工艺档位 (如 jlc_2layer_standard)"),
     json_output: bool = typer.Option(False, "--json", help="Output DFM report as JSON"),
 ) -> None:
-    """Scan an .eprj3 project against JLCPCB DFM process rules."""
+    """Scan an .eprj3 project or .epro2 archive against JLCPCB DFM process rules."""
     model = parse_eprj3(project_dir)
     prof = select_profile(model, profile_key=profile)
     report = run_dfm_scan(model, prof)

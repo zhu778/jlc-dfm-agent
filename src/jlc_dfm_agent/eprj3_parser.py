@@ -222,8 +222,20 @@ def _flip_layer(lid: int, mirrored: bool) -> int:
 
 
 def parse_eprj3(project_dir: str | Path) -> PcbModel:
-    """Parse an .eprj3 folder project and extract the primary PCB geometry."""
+    """Parse an .eprj3 folder project (or .epro2 archive) and extract primary PCB geometry."""
     root = Path(project_dir).resolve()
+    if root.is_file() and root.suffix.lower() == ".epro2":
+        import tempfile
+
+        from jlc_dfm_agent.epro2_converter import unpack_epro2_to_eprj3
+
+        with tempfile.TemporaryDirectory(prefix="jlc_epro2_") as tmpdir:
+            unpacked = unpack_epro2_to_eprj3(root, Path(tmpdir) / root.stem)
+            model = parse_eprj3(unpacked)
+            model.project_name = root.stem
+            model.project_dir = str(root)
+            return model
+
     eprj3_files = list(root.glob("*.eprj3"))
     if not eprj3_files:
         raise FileNotFoundError(f"No .eprj3 index file found in {root}")
