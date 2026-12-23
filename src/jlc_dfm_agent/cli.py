@@ -19,6 +19,7 @@ from jlc_dfm_agent.eprj3_parser import parse_eprj3
 from jlc_dfm_agent.eval.runner import run_eval_suite, write_eval_outputs
 from jlc_dfm_agent.fixer.engine import run_fix
 from jlc_dfm_agent.reporter.diff_report import write_diff_reports
+from jlc_dfm_agent.reporter.html_dashboard import write_fix_dashboard_html
 from jlc_dfm_agent.reporter.visual_diff import export_pcb_png
 
 app = typer.Typer(
@@ -134,6 +135,7 @@ def fix(
     json_output: bool = typer.Option(False, "--json", help="Output FixResult as JSON"),
 ) -> None:
     """Run tiered DFM auto-fix with snapshot backup and invariant rollback."""
+    before_model = parse_eprj3(project_dir) if (report_dir is not None and not dry_run) else None
     res = run_fix(
         project_dir=project_dir,
         profile_key=profile,
@@ -153,6 +155,9 @@ def fix(
 
     if report_dir is not None:
         write_diff_reports(res, report_dir, native_drc)
+        if before_model is not None:
+            after_model = parse_eprj3(project_dir)
+            write_fix_dashboard_html(res, before_model, after_model, report_dir / "report.html", native_drc)
 
     if json_output:
         payload = res.model_dump()
@@ -265,6 +270,45 @@ def mcp() -> None:
     from jlc_dfm_agent.mcp_server import serve_stdio
 
     serve_stdio()
+
+
+@app.command()
+def demo(
+    case: str = typer.Option("02_case1_fixable", "--case", help="内置示例工程名 (如 02_case1_fixable / 03_case2_spacing_nudge / 04_case3_deadlock_upgrade)"),
+    out_dir: Path = typer.Option(Path("outputs/demo"), "--out", "-o", help="演示报告输出目录"),
+    open_browser: bool = typer.Option(False, "--open", help="完成后在默认浏览器中打开交互式 report.html"),
+) -> None:
+    """One-command interactive demo: copy sample board, run closed-loop fix, and export report.html."""
+    import shutil
+    import tempfile
+    import webbrowser
+
+    repo_root = Path(__file__).resolve().parents[2]
+    src = repo_root / "examples" / case
+    if not src.is_dir():
+        src = Path("examples") / case
+    if not src.is_dir():
+        raise typer.BadParameter(f"Built-in example '{case}' not found under examples/")
+
+    with tempfile.TemporaryDirectory(prefix="jlc_dfm_demo_") as tmpdir:
+        work = Path(tmpdir) / case
+        shutil.copytree(src, work, ignore=shutil.ignore_patterns(".jlc_dfm_work"))
+        before_model = parse_eprj3(work)
+        res = run_fix(project_dir=work)
+        after_model = parse_eprj3(work)
+        write_diff_reports(res, out_dir)
+        html_path = write_fix_dashboard_html(res, before_model, after_model, out_dir / "report.html")
+
+    fixed_cnt = sum(1 for a in res.actions if a.status == "FIXED")
+    console.print(
+        f"[bold green]Demo 完成![/bold green] 工程: {res.project_name} | "
+        f"修复前: {'PASS' if res.before_report.passed else 'FAIL'} -> "
+        f"修复后: {'PASS' if res.after_report.passed else 'FAIL'} | "
+        f"自动修复: {fixed_cnt} 项"
+    )
+    console.print(f"[bold]交互式深色对比看板:[/bold] {html_path.resolve()}")
+    if open_browser:
+        webbrowser.open(html_path.resolve().as_uri())
 
 
 if __name__ == "__main__":

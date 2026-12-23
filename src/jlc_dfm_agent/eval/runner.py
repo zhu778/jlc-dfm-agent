@@ -256,6 +256,9 @@ def render_compatibility_md(report: EvalSuiteReport) -> str:
 
 
 def write_eval_outputs(report: EvalSuiteReport, out_json: Path, out_md: Path) -> None:
+    from jlc_dfm_agent.reporter.html_dashboard import write_eval_dashboard_html
+
     out_json.parent.mkdir(parents=True, exist_ok=True)
     out_json.write_text(report.model_dump_json(indent=2), encoding="utf-8")
     out_md.write_text(render_compatibility_md(report), encoding="utf-8")
+    write_eval_dashboard_html(report, out_json.parent / "eval_dashboard.html")

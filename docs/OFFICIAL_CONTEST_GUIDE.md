@@ -121,3 +121,30 @@
 | **专家评审（接入深度 & 多模型加分）** | 已真实接入 `lceda-pro`（`doctor` / `format validate` / 无头 `PCB_Drc`）；Google/Qwen/Zhipu 三家 `LIVE_API` 12/12 (100%)，且含两家零成本模型 | ① 扩充实测 100% 厂商至 **6–8 家**；② 再压测 2–3 块带铺铜/弧线板框的真实开源板；③ 增加 **MCP Server（`jlc-dfm mcp`）** 提升生态接入深度 |
 | **大众评审（可复现 & 实用价值）** | 离线/在线安装可用，自带 `doctor` 与 `visual-diff` 报告 | 录制 2 分钟清晰实机演示视频（场景 → 真实板修复 → 异常/死锁回滚 → 原生 DRC 0 报错） |
 | **社区影响力（非仅看 Star）** | 仓库已公开并保留连续 Commit 至 `v0.5.0-beta` | 1 月上旬提前发布演示视频并 `@嘉立创 EDA`，吸引硬件开发者真实试用、提 Issue 与 Star，保持每周持续迭代直至 `v1.0.0` |
+
+---
+
+## 八、官方群动态与头部竞品对标笔记（2026-12-22 记录）
+
+### 8.1 主办方推广通道（重要红利）
+- 官方群管理员明确表示：**有需要推广自己作品的可以直接私信主办方，官方会帮忙在群里转发推广**（精准触达硬件开发者，直接拉动真实试用、反馈与社区影响力分）。
+
+### 8.2 头部竞品实况与差异化分析
+1. **「清平调」（`qingpingdiao`，李飞扬）**
+   - **定位**：嘉立创 EDA 专业版局部/全板 AI 电路仿真、体检与自动调参（内置 `ngspice-47`，支持离线中文拓扑/热/PDN/波特图与画布一键改参对比）。
+   - **交付亮点**：
+     - 已上架嘉立创 EDA 官方扩展广场：`https://jlc-ext.com/item/mxhyc/jlceda-qingpingdiao`
+     - 已发布 PyPI，支持**一行零安装试跑**：`uvx --from qingpingdiao qpd demo`（`https://pypi.org/project/qingpingdiao/`）
+     - GitHub 已发至 `v1.2.5` Release（`https://github.com/2160763843a-cpu/qingpingdiao-eda/releases/tag/v1.2.5`），并配套抖音演示视频。
+2. **「Litz Simulator / Litz for EasyEDA」**
+   - **定位**：画板前/打板前「原理图 → 固件 → 波形 → 诊断 → 修复 → 再验证」自研后端仿真闭环。
+   - **交付亮点**：
+     - 已上架嘉立创 EDA 官方扩展广场：`https://jlc-ext.com/item/eda_xearyqaps/litz-easyeda`
+     - GitHub 组织与仓库：`https://github.com/Litz-Sim/litz`、`https://github.com/Litz-Sim/litz-easyeda`
+     - 独立在线文档站：`https://docs.litzsim.top/`
+
+### 8.3 对 `jlc-dfm-agent` 的 4 点直接启发
+1. **赛道零撞车，互补性强**：两家头部强敌均聚焦**原理图/电路/固件仿真**，而我们聚焦**打板前 PCB DFM 几何审查 + 语义锁网 + 分层自动修复 + 死锁工艺升档 + 原生 `PCB_Drc` 闭环**，切入点完全错开。
+2. **补齐“一行命令零门槛试跑”**：增加 `jlc-dfm demo` 子命令（内置示例板自动复制到临时目录跑完整 `scan → fix → 报告`）并发布至 **PyPI**，让群友和大众评审一行 `uvx --from jlc-dfm-agent jlc-dfm demo` 就能体验。
+3. **考虑上架嘉立创 EDA 官方扩展广场**：做一个轻量级 EDA 扩展壳（菜单一键导出/调用本地 `jlc-dfm` 并在面板展示 DFM 报告），大幅提升“EDA 接入深度”与“他人复用体验”。
+4. **准备好 Demo 视频与 PyPI 后，第一时间私信主办方进群转发推广**，提前积累真实试用反馈、Issue 与 Star。

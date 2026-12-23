@@ -46,6 +46,9 @@ python -m venv .venv
 # 安装（含 dev 测试与多模型 llm 适配器；仅离线运行可改为 pip install -e ".[dev]"）
 pip install -e ".[dev,llm]"
 
+# 一行体验：自动修复示例板并在浏览器打开深色交互式对比看板 (report.html)
+jlc-dfm demo --open
+
 # 运行环境自检
 jlc-dfm doctor
 
