@@ -35,13 +35,13 @@ providers:
 
   - vendor: moonshot
     adapter: openai_compat
-    model: moonshot-v1-8k
+    model: kimi-k2.6
     base_url: https://api.moonshot.cn/v1
     api_key_env: MOONSHOT_API_KEY
 
   - vendor: volcengine
     adapter: openai_compat
-    model: doubao-1-5-pro-32k
+    model: doubao-seed-2-1-lite-260915
     base_url: https://ark.cn-beijing.volces.com/api/v3
     api_key_env: ARK_API_KEY
 
@@ -56,3 +56,9 @@ providers:
     model: grok-3-mini
     base_url: https://api.x.ai/v1
     api_key_env: XAI_API_KEY
+
+  - vendor: baidu
+    adapter: openai_compat
+    model: ernie-5.5-flash-preview
+    base_url: https://qianfan.baidubce.com/v2
+    api_key_env: QIANFAN_API_KEY

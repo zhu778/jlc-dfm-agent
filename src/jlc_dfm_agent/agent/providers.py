@@ -154,12 +154,23 @@ class UnifiedLLMClient:
         if not api_key:
             raise RuntimeError(f"Missing API key env var: {self.spec.api_key_env}")
         client = OpenAI(api_key=api_key, base_url=self.spec.base_url, timeout=90.0)
-        resp = client.chat.completions.create(
-            model=self.spec.model,
-            messages=messages,
-            tools=tools,
-            temperature=0.0,
-        )
+        try:
+            resp = client.chat.completions.create(
+                model=self.spec.model,
+                messages=messages,
+                tools=tools,
+                temperature=0.0,
+            )
+        except Exception as exc:
+            if "temperature" in str(exc).lower():
+                resp = client.chat.completions.create(
+                    model=self.spec.model,
+                    messages=messages,
+                    tools=tools,
+                    temperature=1.0,
+                )
+            else:
+                raise
         msg = resp.choices[0].message
         return {
             "content": msg.content or "",
