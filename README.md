@@ -26,7 +26,7 @@
 | T3 | 嘉立创多工艺档位 DFM/DRC 规则扫描（`jlc-dfm scan`） | 已完成 | 基于 Shapely 几何计算与 `rules/jlc_profiles.yaml` 输出量化报告 |
 | T4 | 分层闭环自动修复 + 快照回滚 + DRC 二次复核（`jlc-dfm fix`） | 已完成 | Tier 1-3 修复、死锁工艺升档建议、4 道不变量回滚、原生 `PCB_Drc` 复核全通 |
 | T5 | 至少 3 个可运行真实工程案例（2 层/4 层/异常回滚） | 已完成 | 已含 555 基准板、可修复板、间距微调板、死锁回滚板、`05_4layer_board`、KiCad 多层板及官方 6 层板 [`pix-esp32-p4`](docs/NATIVE_6LAYER_BENCHMARK.md) |
-| T6 | 多模型厂商同任务兼容性实测记录（`jlc-dfm eval`） | 已完成 | 已完成 Google (`gemini-3.5-flash-lite`)、阿里云 (`qwen-plus`)、智谱 (`glm-4-flash`) `LIVE_API` 实测与 Token/成本统计，详见 [COMPATIBILITY.md](COMPATIBILITY.md) |
+| T6 | 多模型厂商同任务兼容性实测记录（`jlc-dfm eval`） | 已完成 | 已完成 **6 家主流厂商（24/24 全 100%）**同版本干净实测（Google、DeepSeek、阿里云 Qwen、智谱 GLM、月之暗面 Kimi、百度千帆 ERNIE），详见 [COMPATIBILITY.md](COMPATIBILITY.md) |
 
 ---
 
@@ -105,7 +105,7 @@ pytest -v
 ### 真实多层板与官方 6 层板压测报告
 - **4 块真实嘉立创专业版开源板卡盲测（4/6/10 层）**：覆盖官方 6 层板 [`pix-esp32-p4`](docs/NATIVE_6LAYER_BENCHMARK.md)、`立创·实战派ESP32-S3`（95 处丝印自动修复、原生 DRC `0` 报错）、`ESP-HDMI-Bridge`（4 块 GND 铺铜自动内缩）与 10 层 `立创·泰山派3M (RK3576)` 主板（947 器件 / 24,122 走线，3.02s 完成解析扫描），详见 [docs/NATIVE_PRO_BOARDS_BENCHMARK.md](docs/NATIVE_PRO_BOARDS_BENCHMARK.md)。
 - **真实开源 KiCad 多层板压测**：覆盖 `StickHub`、`RoyalBlue54L-Feather`（6 层）、`CM5 Minima`、`Protocentral Pulse v4`，详见 [docs/REAL_BOARD_BENCHMARK.md](docs/REAL_BOARD_BENCHMARK.md)。
-- **多模型厂商同版本实测记录**：Google (`gemini-3.5-flash-lite`)、阿里云 (`qwen-plus`)、智谱 (`glm-4-flash`) 均已实测 **4/4 (100%)**，含单板 Token 与估算成本统计，详见 [COMPATIBILITY.md](COMPATIBILITY.md)。
+- **多模型厂商同版本实测记录**：Google (`gemini-3.5-flash-lite`)、DeepSeek (`deepseek-chat`)、阿里云 (`qwen-plus`)、智谱 (`glm-4-flash`)、月之暗面 (`kimi-k2.6`)、百度千帆 (`ernie-5.5-flash-preview`) **6 家厂商均实测 4/4 (100%)**（`dirty=False` 干净版本留档），含单板 Token、估算成本与深色交互看板 `outputs/eval_dashboard.html`，详见 [COMPATIBILITY.md](COMPATIBILITY.md)。
 
 ---
 
