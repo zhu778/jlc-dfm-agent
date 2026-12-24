@@ -6,8 +6,8 @@ To verify real-world robustness beyond synthetic test cases, `jlc-dfm-agent` was
 
 | Board (OSHWHub Source) | License | Layers | Size (mm) | Comps / Pads / Tracks / Vias / Pours | Parse + Scan Time | Auto-Fix & Native DRC Highlights |
 | :--- | :--- | :---: | :---: | :--- | :---: | :--- |
-| **[`pix-esp32-p4`](https://oshwhub.com/li-chuang-kai-fa-ban/project_tboybngb)** (官方 6 层 AI 示例) | MIT | 6 | `38.0 x 30.0` | `134 / 490 / 1749 / 237 / 76` | `0.09s + 0.16s` | `silkscreen_over_pad`: `6 → 2` (4 fixed), 4-invariant `PASS`, Native `PCB_Drc`: **`PASS (categories=0)`**, visual diff exported |
-| **[`立创·实战派ESP32-S3开发板`](https://oshwhub.com/li-chuang-kai-fa-ban/li-chuang-shi-zhan-pai-esp32-s3-kai-fa-ban)** | GPL 3.0 | 4 | `64.0 x 36.0` | `180 / 628 / 1532 / 216 / 25` | `0.07s + 0.16s` | `silkscreen_over_pad`: **`100 → 5`** (**95 fixed**), 4-invariant `PASS`, Native `PCB_Drc`: **`PASS (categories=0)`**, visual diff exported |
+| **[`pix-esp32-p4`](https://oshwhub.com/li-chuang-kai-fa-ban/project_tboybngb)** (官方 6 层 AI 示例) | MIT | 6 | `38.0 x 30.0` | `134 / 490 / 1749 / 237 / 76` | `0.09s + 0.16s` | 硬违规 **`1 → 0`**、丝印 **`6 → 0`**（自动修复 **7 项**，`FAIL → PASS`），4-invariant `PASS`，原生 `PCB_Drc`: **`PASS (0)`** |
+| **[`立创·实战派ESP32-S3开发板`](https://oshwhub.com/li-chuang-kai-fa-ban/li-chuang-shi-zhan-pai-esp32-s3-kai-fa-ban)** | GPL 3.0 | 4 | `64.0 x 36.0` | `180 / 628 / 1532 / 216 / 25` | `0.07s + 0.16s` | 硬违规 **`11 → 0`**、丝印 **`100 → 0`**（自动修复 **111 项**，`FAIL → PASS`），4-invariant `PASS`，原生 `PCB_Drc`: **`PASS (0)`** |
 | **[`ESP-HDMI-Bridge`](https://oshwhub.com/esp-college/esp-hdmi-bridge)** | GPL 3.0 | 4 | `50.0 x 40.0` | `96 / 325 / 974 / 430 / 12` | `0.05s + 0.10s` | `board_edge_clearance`: **`11 → 7`** (4 `GND` pours `ie2862/2866/2867/2868` auto-shrunk `>= 0.30 mm`), 4-invariant `PASS`, `format_valid=True`, visual diff exported |
 | **[`立创·泰山派3M（RK3576）开发板`](https://oshwhub.com/li-chuang-kai-fa-ban/project_gzzvrwqn)** | CC BY-NC-SA 4.0 | **10** | `85.0 x 57.0` | **`947 / 3778 / 24122 / 2052 / 190`** | **`0.76s + 2.26s`** | Full 10-layer BGA/0201/QFN motherboard parsed & scanned in **3.02s**; `pad_clearance` **`0` false positives (`PASS`)** |
 

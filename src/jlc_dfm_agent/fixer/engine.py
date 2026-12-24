@@ -275,9 +275,29 @@ def run_fix(
 
     # --- Tier 1: Copper Pour Setback from Board Edge ---
     edge_metric = next((m for m in before_report.metrics if m.rule_id == "board_edge_clearance"), None)
+    board_poly: Polygon | None = None
     closed_polys = [o for o in before_model.outlines if o.closed and len(o.points_mm) >= 4]
-    if edge_metric and edge_metric.violations and closed_polys:
-        safe_zone = Polygon(closed_polys[0].points_mm).buffer(-profile.min_board_edge_clearance_mm)
+    if closed_polys:
+        valid = [Polygon(o.points_mm) for o in closed_polys]
+        valid = [p for p in valid if not p.is_empty and p.area > 0]
+        if valid:
+            board_poly = max(valid, key=lambda p: p.area)
+    if board_poly is None and before_model.outlines:
+        from shapely.ops import polygonize
+
+        segs = []
+        for o in before_model.outlines:
+            pts_r = [(round(x, 2), round(y, 2)) for x, y in o.points_mm]
+            for idx in range(len(pts_r) - 1):
+                if pts_r[idx] != pts_r[idx + 1]:
+                    segs.append(LineString([pts_r[idx], pts_r[idx + 1]]))
+        if segs:
+            polys = [p for p in polygonize(segs) if not p.is_empty and p.area > 0]
+            if polys:
+                board_poly = max(polys, key=lambda p: p.area)
+
+    if edge_metric and edge_metric.violations and board_poly is not None:
+        safe_zone = board_poly.buffer(-profile.min_board_edge_clearance_mm)
         pour_by_id = {p.id: p for p in before_model.pours}
         for viol in edge_metric.violations:
             p = pour_by_id.get(viol.primitive_id)
@@ -289,8 +309,8 @@ def run_fix(
             if shrunk.geom_type == "Polygon" and not shrunk.is_empty:
                 pts = list(shrunk.exterior.coords)
                 if not dry_run:
-                    editor.update_pour_poly_mm(p.id, [(float(x), float(y)) for x, y in pts])
-                    modified = True
+                    if editor.update_pour_poly_mm(p.id, [(float(x), float(y)) for x, y in pts]):
+                        modified = True
                 actions.append(
                     FixAction(
                         tier=1, rule_id="board_edge_clearance", primitive_id=p.id, net=p.net,
@@ -298,20 +318,19 @@ def run_fix(
                     )
                 )
 
-    # --- Tier 1: Silkscreen over Pad 8-direction Nudge ---
+    # --- Tier 1: Silkscreen over Pad 8-direction Nudge (ATTR Designators + STRING labels) ---
     silk_metric = next((m for m in before_report.metrics if m.rule_id == "silkscreen_over_pad"), None)
     if silk_metric and silk_metric.violations:
         silk_by_id = {s.id: s for s in before_model.silkscreens}
         pad_polys = [(pad.layer_id, pad_to_polygon(pad).buffer(0.06)) for pad in before_model.pads]
-        board_poly = Polygon(closed_polys[0].points_mm) if closed_polys else None
         dirs = [(1, 0), (-1, 0), (0, 1), (0, -1), (0.707, 0.707), (-0.707, 0.707), (0.707, -0.707), (-0.707, -0.707)]
         for viol in silk_metric.violations:
             s = silk_by_id.get(viol.primitive_id)
-            if not s or not s.is_designator:
+            if not s:
                 continue
             target_pad_layer = 1 if s.layer_id == 3 else 2
             moved = False
-            for step in range(1, 9):
+            for step in range(1, 13):
                 dist = step * 0.25
                 for dx, dy in dirs:
                     nx, ny = s.x_mm + dx * dist, s.y_mm + dy * dist

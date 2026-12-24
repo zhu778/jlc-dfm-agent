@@ -95,7 +95,7 @@ class Epcb2Editor:
         return False
 
     def update_pour_poly_mm(self, pour_id: str, pts_mm: list[tuple[float, float]]) -> bool:
-        for rtype in ("POUR", "REGION"):
+        for rtype in ("POUR", "POURED", "FILL", "REGION"):
             idx = self._find_pcb_record(rtype, pour_id)
             if idx is not None:
                 outer, inner, _ = self._lines[idx]
@@ -106,7 +106,11 @@ class Epcb2Editor:
                         path_arr.append("L")
                     path_arr.append(round(px / MM_PER_MIL, 4))
                     path_arr.append(round(py / MM_PER_MIL, 4))
-                inner["path"] = path_arr
+                old_path = inner.get("path")
+                if isinstance(old_path, list) and old_path and isinstance(old_path[0], list):
+                    inner["path"] = [path_arr]
+                else:
+                    inner["path"] = path_arr
                 self._lines[idx] = (outer, inner, "")
                 return True
         return False
