@@ -1,8 +1,21 @@
 # JLC-DFM-Agent
 
+[![CI](https://github.com/zhu778/jlc-dfm-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/zhu778/jlc-dfm-agent/actions/workflows/ci.yml)
+![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
+![License: MIT](https://img.shields.io/badge/license-MIT-green)
+![Live Models](https://img.shields.io/badge/LIVE__API-6%20Vendors%2024%2F24%20(100%25)-14b8a6)
+
 #嘉立创EDA AI生态热身赛
 
-基于 **嘉立创 EDA 专业版 CLI（`lceda-pro`）** 与 **`.eprj3` 工程文件** 的 AI 辅助 DFM / DRC 闭环审查与自动修复 Agent（AI Agent 赛道）。
+基于 **嘉立创 EDA 专业版 CLI（`lceda-pro`）** 与 **`.eprj3` / `.epro2` 工程文件** 的 AI 辅助 DFM / DRC 闭环审查与自动修复 Agent（AI Agent 赛道）。
+
+### 真实多层板闭环修复效果（立创·实战派 ESP32-S3 四层板：硬违规 `11 → 0`，丝印告警 `100 → 0`，自动修复 `111` 项）
+
+![JLC-DFM-Agent 实战派 ESP32-S3 修复前后对比看板](docs/assets/esp32_s3_dashboard.png)
+
+### 6 家主流大模型同版本干净实测（Google / DeepSeek / 阿里云 Qwen / 智谱 GLM / 月之暗面 Kimi / 百度千帆：`24/24` 100% 满通）
+
+![JLC-DFM-Agent 6 厂商同版本实测看板](docs/assets/eval_6vendor_dashboard.png)
 
 ---
 

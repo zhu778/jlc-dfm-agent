@@ -4,11 +4,21 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "jlc-dfm-agent"
-version = "0.6.0-beta"
-description = "基于嘉立创 EDA CLI 与 .eprj3 工程的 AI 辅助 DFM/DRC 闭环审查与自动修复 Agent"
+version = "0.7.0b0"
+description = "基于嘉立创 EDA CLI 与 .eprj3/.epro2 工程的 AI 辅助 DFM/DRC 闭环审查与自动修复 Agent"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
+authors = [{ name = "zhu778" }]
+keywords = ["eda", "pcb", "dfm", "drc", "jlceda", "easyeda", "ai-agent", "mcp"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Electronic Design Automation (EDA)",
+]
 dependencies = [
     "httpx>=0.27.0",
     "jsonschema>=4.20.0",
@@ -28,6 +38,11 @@ llm = [
     "google-genai>=1.0.0",
     "openai>=1.50.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/zhu778/jlc-dfm-agent"
+Repository = "https://github.com/zhu778/jlc-dfm-agent"
+Issues = "https://github.com/zhu778/jlc-dfm-agent/issues"
 
 [project.scripts]
 jlc-dfm = "jlc_dfm_agent.cli:app"
