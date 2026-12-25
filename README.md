@@ -4,8 +4,11 @@
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 ![Live Models](https://img.shields.io/badge/LIVE__API-6%20Vendors%2024%2F24%20(100%25)-14b8a6)
+[![Bilibili Demo](https://img.shields.io/badge/Bilibili-2K%2060fps%20演示视频-fb7299)](https://www.bilibili.com/video/BV1edSuz8EUL/)
 
 #嘉立创EDA AI生态热身赛
+
+> 📺 **项目实机演示视频（2K 60fps）**：[3秒扫完10层主板，一键修111处DFM隐患！嘉立创EDA专业版AI Agent（B站）](https://www.bilibili.com/video/BV1edSuz8EUL/)
 
 基于 **嘉立创 EDA 专业版 CLI（`lceda-pro`）** 与 **`.eprj3` / `.epro2` 工程文件** 的 AI 辅助 DFM / DRC 闭环审查与自动修复 Agent（AI Agent 赛道）。
 
