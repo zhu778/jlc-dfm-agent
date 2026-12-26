@@ -284,11 +284,14 @@ def demo(
     import webbrowser
 
     repo_root = Path(__file__).resolve().parents[2]
+    bundled_dir = Path(__file__).resolve().parent / "_bundled"
     src = repo_root / "examples" / case
     if not src.is_dir():
         src = Path("examples") / case
     if not src.is_dir():
-        raise typer.BadParameter(f"Built-in example '{case}' not found under examples/")
+        src = bundled_dir / case
+    if not src.is_dir():
+        raise typer.BadParameter(f"Built-in example '{case}' not found under examples/ or package bundle")
 
     with tempfile.TemporaryDirectory(prefix="jlc_dfm_demo_") as tmpdir:
         work = Path(tmpdir) / case

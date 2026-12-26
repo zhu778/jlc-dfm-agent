@@ -113,7 +113,10 @@ def pour_to_polygon(p: PourItem) -> Polygon:
 
 
 def default_profiles_path() -> Path:
-    return Path(__file__).resolve().parents[2] / "rules" / "jlc_profiles.yaml"
+    repo_cand = Path(__file__).resolve().parents[2] / "rules" / "jlc_profiles.yaml"
+    if repo_cand.is_file():
+        return repo_cand
+    return Path(__file__).resolve().parent / "_bundled" / "jlc_profiles.yaml"
 
 
 def load_profiles(path: Path | None = None) -> dict[str, ProcessProfile]:

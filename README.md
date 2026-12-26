@@ -27,9 +27,9 @@
 针对个人与中小团队在 PCB 打样/贴片（SMT）前常遇到的“EDA 自带 DRC 零报错，但仍不符合板厂制板与钢网工艺边界”痛点，本项目构建了一套**可配置工艺档位 + 精确几何计算 + 分层闭环自动修复 + 原子快照回滚**的自动化 Agent 工作流：
 
 1. **真实接入嘉立创 EDA CLI**：通过无头会话与 `invoke` 脚本直接读取/修改工程、触发铺铜刷新与原生 `SCH_Drc` / `PCB_Drc` 二次复核。
-2. **Schema 驱动的工艺规则引擎**：支持嘉立创 2 层 / 4 层 / 6 层板工艺边界配置，输出带精确坐标、图元 ID、余量与严重度分级的结构化 DFM 报告。
-3. **分层闭环修复与安全回滚**：可安全自动调整的内容原地修复并重跑 DRC；存在物理空间死锁（如焊环与间距互锁）时不盲目破坏电气连接，而是给出工艺升档/换料建议；每次修复前自动保留快照，校验失败自动回滚。
-4. **多模型厂商同版本兼容性验证**：统一任务卡与评测脚本，支持多家全球大模型厂商在同一版本、同一组测试工程下的实测对比。
+2. **14 项全链路规则引擎（DFM 制板 + DFA 组装 + IPC-2221 载流）**：覆盖 2/4/6/32 层板框、线宽、线距、焊盘净距、过孔/焊环/厚径比、板边铺铜、丝印压焊盘，以及 **SMT 盘中孔吸锡风险（`via_in_pad`）**、**器件返修间距（`component_spacing` < 0.35mm）** 和 **IPC-2221 电源轨载流估算（`power_trace_ampacity`）**。
+3. **分层闭环修复与安全回滚**：支持**同网络/同层线宽一致性对齐**（消除“同一条回路有宽有细”）、铺铜自动内缩与丝印 8 方向避让；存在物理死锁时拒绝强改并输出最低成本工艺升档建议；每次修改前生成 SHA-256 原子快照，4 道不变量失败自动回滚。
+4. **多模型厂商同版本兼容性验证与离线深色交互看板**：支持 `jlc-dfm demo --open` 一行生成离线深色矢量 SVG 对比看板（`report.html`），并内置 11 家厂商统一评测框架（已干净实测 6 家 24/24 全 100%）及标准 **MCP Server（`jlc-dfm mcp`）**。
 
 ---
 
@@ -54,7 +54,13 @@
 - Python 3.11+（推荐 3.12）
 - PowerShell 7（推荐，避免 PowerShell 5.1 管道编码问题）
 
-### 2. 安装与自检
+### 2. 一行零安装体验（推荐大众评审 / 快速试用）
+```powershell
+# 无需 git clone 或手动建虚拟环境，一行命令自动修复内置示例并弹出深色交互看板：
+uvx --from git+https://github.com/zhu778/jlc-dfm-agent jlc-dfm demo --open
+```
+
+### 3. 本地开发安装与完整命令
 ```powershell
 # 创建虚拟环境并安装（支持从本地 wheelhouse 离线安装）
 python -m venv .venv
@@ -84,7 +90,7 @@ jlc-dfm eval --mode mock
 # 启动 MCP Server（stdio JSON-RPC 2.0，供 Claude Code / Cursor / Antigravity 直接接入）
 jlc-dfm mcp
 
-# 运行单元测试（含 JLCEDA Pro 原生 DRC、easyeda-viewer 无头渲染与 MCP 协议测试）
+# 运行单元测试（无本机嘉立创专业版或 easyeda-viewer 时自动跳过原生集成用例，跨机 100% 绿灯）
 pytest -v
 ```
 
@@ -118,8 +124,10 @@ pytest -v
 | `examples/06_agent_semantic_lock` | 非典型名 USB 差分对语义锁网 | `jlc-dfm agent examples/06_agent_semantic_lock --vendor mock` | 识别 TYPE-C `A6/A7` 连接的 `NET_12`/`NET_13` 并锁定（`SKIPPED_LOCKED`），仅修复普通信号 `SIG_GPIO` |
 | `examples/07_agent_rollback_replan` | 冲突回滚与归因重规划 | `jlc-dfm agent examples/07_agent_rollback_replan --vendor mock` | 调用 `inspect_drc_root_cause` 归因，修复可调网络 `SIG_AUX1/2`，死锁网络标记 `DEADLOCK` |
 
+> 💡 提示：`jlc-dfm fix` 会原地修改目标工程目录（并在 `.jlc_dfm_work/snapshots/` 留存快照）。重复复现时建议先复制示例目录，或直接运行 `jlc-dfm demo --open` 在临时副本中体验完整闭环与深色交互看板。
+
 ### 真实多层板与官方 6 层板压测报告
-- **4 块真实嘉立创专业版开源板卡盲测（4/6/10 层）**：覆盖官方 6 层板 [`pix-esp32-p4`](docs/NATIVE_6LAYER_BENCHMARK.md)、`立创·实战派ESP32-S3`（95 处丝印自动修复、原生 DRC `0` 报错）、`ESP-HDMI-Bridge`（4 块 GND 铺铜自动内缩）与 10 层 `立创·泰山派3M (RK3576)` 主板（947 器件 / 24,122 走线，3.02s 完成解析扫描），详见 [docs/NATIVE_PRO_BOARDS_BENCHMARK.md](docs/NATIVE_PRO_BOARDS_BENCHMARK.md)。
+- **4 块真实嘉立创专业版开源板卡盲测（4/6/10 层）**：覆盖官方 6 层板 [`pix-esp32-p4`](docs/NATIVE_6LAYER_BENCHMARK.md)（硬违规 `1→0`、丝印 `6→0`）、`立创·实战派ESP32-S3`（硬违规 `11→0`、丝印 `100→0`，自动修复 **111 项**，原生 DRC `0` 报错，并检出 22 处盘中孔与 12 对返修间距预警）、`ESP-HDMI-Bridge`（4 块 GND 铺铜自动内缩，检出 36 处 QFN 散热盘中孔）与 10 层 `立创·泰山派3M (RK3576)` 主板（947 器件 / 24,122 走线，3.02s 直扫 `.epro2`），详见 [docs/NATIVE_PRO_BOARDS_BENCHMARK.md](docs/NATIVE_PRO_BOARDS_BENCHMARK.md)。
 - **真实开源 KiCad 多层板压测**：覆盖 `StickHub`、`RoyalBlue54L-Feather`（6 层）、`CM5 Minima`、`Protocentral Pulse v4`，详见 [docs/REAL_BOARD_BENCHMARK.md](docs/REAL_BOARD_BENCHMARK.md)。
 - **多模型厂商同版本实测记录**：Google (`gemini-3.5-flash-lite`)、DeepSeek (`deepseek-chat`)、阿里云 (`qwen-plus`)、智谱 (`glm-4-flash`)、月之暗面 (`kimi-k2.6`)、百度千帆 (`ernie-5.5-flash-preview`) **6 家厂商均实测 4/4 (100%)**（`dirty=False` 干净版本留档），含单板 Token、估算成本与深色交互看板 `outputs/eval_dashboard.html`，详见 [COMPATIBILITY.md](COMPATIBILITY.md)。
 

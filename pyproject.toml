@@ -50,6 +50,16 @@ jlc-dfm = "jlc_dfm_agent.cli:app"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+jlc_dfm_agent = [
+    "_bundled/*.yaml",
+    "_bundled/02_case1_fixable/*.eprj3",
+    "_bundled/02_case1_fixable/pcb/*.epcb2",
+    "_bundled/02_case1_fixable/panel/*.epan2",
+    "_bundled/02_case1_fixable/sch/*/*.esch2",
+    "_bundled/02_case1_fixable/sch/*/*.ecfg",
+]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]

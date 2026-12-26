@@ -156,18 +156,30 @@ def run_doctor() -> list[ToolCheck]:
         )
     )
 
-    # 7. Playwright Chromium path
-    pw_dir = os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or r"E:\eda比赛\适配软件\browsers"
-    pw_path = Path(pw_dir)
-    has_chromium = pw_path.is_dir() and any(p.name.startswith("chromium") for p in pw_path.iterdir())
+    # 7. Playwright Chromium path (portable discovery)
+    pw_candidates = [
+        Path(p)
+        for p in [
+            os.environ.get("PLAYWRIGHT_BROWSERS_PATH"),
+            Path(local_app) / "ms-playwright" if local_app else None,
+            Path.home() / ".cache" / "ms-playwright",
+            r"E:\eda比赛\适配软件\browsers",
+        ]
+        if p
+    ]
+    pw_found: Path | None = None
+    for cand in pw_candidates:
+        if cand.is_dir() and any(p.name.startswith("chromium") for p in cand.iterdir()):
+            pw_found = cand
+            break
     checks.append(
         ToolCheck(
             name="Playwright Chromium",
             required=False,
-            ok=has_chromium,
-            path=str(pw_path) if pw_path.exists() else None,
-            version="installed" if has_chromium else None,
-            note="" if has_chromium else "Set PLAYWRIGHT_BROWSERS_PATH and run playwright install chromium",
+            ok=pw_found is not None,
+            path=str(pw_found) if pw_found else None,
+            version="installed" if pw_found else None,
+            note="" if pw_found else "Optional: run `playwright install chromium` or set PLAYWRIGHT_BROWSERS_PATH",
         )
     )
 

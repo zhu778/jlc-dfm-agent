@@ -8,19 +8,44 @@ from pathlib import Path
 
 
 def find_playwright_chromium(browsers_root: str | Path | None = None) -> Path:
-    root = Path(browsers_root or os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or r"E:\eda比赛\适配软件\browsers")
-    for pattern in ("chromium-*/chrome-win64/chrome.exe", "chromium-*/chrome-win/chrome.exe"):
-        matches = sorted(root.glob(pattern))
-        if matches:
-            return matches[-1]
-    raise FileNotFoundError(f"Playwright Chromium not found under {root}")
+    local_app = os.environ.get("LOCALAPPDATA", "")
+    roots = [
+        Path(p)
+        for p in [
+            browsers_root,
+            os.environ.get("PLAYWRIGHT_BROWSERS_PATH"),
+            Path(local_app) / "ms-playwright" if local_app else None,
+            Path.home() / ".cache" / "ms-playwright",
+            r"E:\eda比赛\适配软件\browsers",
+        ]
+        if p
+    ]
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for pattern in ("chromium-*/chrome-win64/chrome.exe", "chromium-*/chrome-win/chrome.exe", "chromium-*/chrome-linux/chrome"):
+            matches = sorted(root.glob(pattern))
+            if matches:
+                return matches[-1]
+    raise FileNotFoundError("Playwright Chromium not found; set PLAYWRIGHT_BROWSERS_PATH or run `playwright install chromium`")
 
 
 def find_easyeda_viewer(viewer_repo: str | Path | None = None) -> Path:
-    cand = Path(viewer_repo or os.environ.get("EASYEDA_VIEWER_DIR") or r"E:\eda比赛\GitHub\official\easyeda-viewer")
-    if not (cand / "scripts" / "export.mjs").is_file():
-        raise FileNotFoundError(f"easyeda-viewer export.mjs not found in {cand}")
-    return cand
+    cands = [
+        Path(p)
+        for p in [
+            viewer_repo,
+            os.environ.get("EASYEDA_VIEWER_DIR"),
+            Path.cwd() / "easyeda-viewer",
+            Path.cwd().parent / "easyeda-viewer",
+            r"E:\eda比赛\GitHub\official\easyeda-viewer",
+        ]
+        if p
+    ]
+    for cand in cands:
+        if (cand / "scripts" / "export.mjs").is_file():
+            return cand
+    raise FileNotFoundError("easyeda-viewer not found; set EASYEDA_VIEWER_DIR to your local easyeda-viewer checkout")
 
 
 def _resolve_doc_name(eprj3_dir: str | Path, doc_name: str | None) -> str:

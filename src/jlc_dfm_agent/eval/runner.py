@@ -158,6 +158,8 @@ def run_eval_suite(
         specs = [ProviderSpec(vendor="mock", adapter="mock", model="mock-react-v1")]
     else:
         cfg = providers_cfg or (root / "config" / "providers.example.yaml")
+        if not cfg.is_file():
+            cfg = Path(__file__).resolve().parents[1] / "_bundled" / "providers.example.yaml"
         specs = load_provider_specs(cfg)
 
     vendor_results: list[VendorEvalResult] = []
