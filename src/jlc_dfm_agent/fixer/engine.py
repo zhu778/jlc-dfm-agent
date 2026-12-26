@@ -146,9 +146,11 @@ def run_fix(
             FixAction(tier=1, rule_id="board_outline", primitive_id=oid, status="FIXED", detail="外扩 2.0mm 生成闭合板框")
         )
 
-    # --- Tier 1: Trace Width ---
+    # --- Tier 1: Trace Width (with Net-Uniform Width Alignment) ---
     tw_metric = next((m for m in before_report.metrics if m.rule_id == "min_trace_width"), None)
     if tw_metric and tw_metric.violations:
+        from collections import Counter
+
         for v in tw_metric.violations:
             t = track_by_id.get(v.primitive_id)
             if not t:
@@ -161,7 +163,26 @@ def run_fix(
                     )
                 )
                 continue
-            target_w = profile.min_trace_width_mm
+            min_w = profile.min_trace_width_mm
+            target_w = min_w
+            aligned_note = ""
+            # Avoid mixed widths on the same net/layer ("同一条回路有宽有细"):
+            # align to the dominant compliant sibling width on the same (net, layer) when collision-safe.
+            if t.net:
+                sib_widths = [
+                    round(s.width_mm, 3)
+                    for s in before_model.tracks
+                    if s.id != t.id and s.net == t.net and s.layer_id == t.layer_id and min_w - 1e-4 <= s.width_mm <= 2.0
+                ]
+                if sib_widths:
+                    dom_w = Counter(sib_widths).most_common(1)[0][0]
+                    if dom_w > min_w + 1e-4:
+                        dom_safe, _ = check_trace_widen_safe(
+                            t, dom_w, before_model.tracks, before_model.vias, profile.min_trace_clearance_mm, before_model.pads
+                        )
+                        if dom_safe:
+                            target_w = dom_w
+                            aligned_note = f" (同网络 {t.net} 一致性对齐)"
             safe, reason = check_trace_widen_safe(
                 t, target_w, before_model.tracks, before_model.vias, profile.min_trace_clearance_mm, before_model.pads
             )
@@ -172,7 +193,7 @@ def run_fix(
                 actions.append(
                     FixAction(
                         tier=1, rule_id="min_trace_width", primitive_id=t.id, net=t.net,
-                        status="FIXED", detail=f"线宽 {t.width_mm:.3f}mm -> {target_w:.3f}mm",
+                        status="FIXED", detail=f"线宽 {t.width_mm:.3f}mm -> {target_w:.3f}mm{aligned_note}",
                     )
                 )
             else:

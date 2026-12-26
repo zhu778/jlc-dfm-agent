@@ -57,3 +57,22 @@ def test_snapshot_atomic_rollback_on_invariant_failure(tmp_path: Path) -> None:
     assert hashes_before == hashes_after
     assert res.after_report.passed is False
     assert any(a.status == "ROLLED_BACK" for a in res.actions)
+
+
+def test_net_uniform_trace_width_alignment(tmp_path: Path) -> None:
+    """Community feedback: widening a thin segment aligns to its net's compliant width when safe."""
+    proj = _copy_to_tmp("02_case1_fixable", tmp_path)
+    before = parse_eprj3(proj)
+    # In 02_case1_fixable, LED2_A has both compliant sibling segments (~0.254mm) and thin segments (0.089mm)
+    led2_before = [t for t in before.tracks if t.net == "LED2_A"]
+    assert any(t.width_mm < 0.127 for t in led2_before)
+
+    res = run_fix(proj, profile_key="jlc_2layer_standard")
+    assert res.after_report.passed is True
+    after = parse_eprj3(proj)
+    led2_after = [round(t.width_mm, 3) for t in after.tracks if t.net == "LED2_A"]
+    # All LED2_A segments are now >= limit and aligned uniformly when collision-safe
+    assert all(w >= 0.127 for w in led2_after)
+    if any(t.width_mm >= 0.127 for t in led2_before):
+        assert len(set(led2_after)) == 1
+        assert any("一致性对齐" in a.detail for a in res.actions if a.rule_id == "min_trace_width")
