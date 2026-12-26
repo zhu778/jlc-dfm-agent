@@ -6,7 +6,22 @@ import json
 import os
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
+
+import yaml
+
+
+VENDOR_ALIASES: dict[str, str] = {
+    "kimi": "moonshot",
+    "glm": "zhipu",
+    "gemini": "google",
+    "doubao": "volcengine",
+    "ernie": "baidu",
+    "qianfan": "baidu",
+    "claude": "anthropic",
+    "grok": "xai",
+}
 
 
 @dataclass
@@ -16,6 +31,75 @@ class ProviderSpec:
     model: str
     base_url: str | None = None
     api_key_env: str | None = None
+
+
+def _default_providers_yaml() -> Path | None:
+    repo_cfg = Path(__file__).resolve().parents[3] / "config" / "providers.example.yaml"
+    if repo_cfg.is_file():
+        return repo_cfg
+    bundled_cfg = Path(__file__).resolve().parents[1] / "_bundled" / "providers.example.yaml"
+    if bundled_cfg.is_file():
+        return bundled_cfg
+    return None
+
+
+def resolve_provider_spec(
+    vendor: str,
+    adapter: str | None = None,
+    model: str | None = None,
+    base_url: str | None = None,
+    api_key_env: str | None = None,
+) -> ProviderSpec:
+    """Resolve a ProviderSpec by vendor name, auto-filling preset defaults from providers.example.yaml."""
+    canon = VENDOR_ALIASES.get(vendor.strip().lower(), vendor.strip().lower())
+    if canon == "mock" and (adapter is None or adapter == "mock"):
+        return ProviderSpec(
+            vendor="mock",
+            adapter="mock",
+            model=model or "mock-react-v1",
+            base_url=base_url,
+            api_key_env=api_key_env,
+        )
+
+    preset: dict[str, Any] = {}
+    cfg_path = _default_providers_yaml()
+    if cfg_path is not None:
+        raw = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+        for item in raw.get("providers") or []:
+            if str(item.get("vendor", "")).lower() == canon:
+                preset = item
+                break
+
+    eff_adapter = adapter or preset.get("adapter")
+    eff_model = model or preset.get("model")
+    eff_base_url = base_url if base_url is not None else preset.get("base_url")
+    eff_key_env = api_key_env if api_key_env is not None else preset.get("api_key_env")
+
+    if not eff_adapter or not eff_model:
+        raise ValueError(
+            f"未知模型厂商 '{vendor}'，且未显式指定 --adapter / --model。"
+            "内置支持: mock, deepseek, zhipu(glm), moonshot(kimi), qwen, google(gemini), baidu(ernie), openai, anthropic(claude), volcengine(doubao), minimax, xai(grok)"
+        )
+    return ProviderSpec(
+        vendor=canon,
+        adapter=str(eff_adapter),
+        model=str(eff_model),
+        base_url=eff_base_url,
+        api_key_env=eff_key_env,
+    )
+
+
+def _get_validated_api_key(env_name: str) -> str:
+    api_key = os.environ.get(env_name, "").strip()
+    if not api_key:
+        raise ValueError(
+            f"未检测到环境变量 {env_name}，请先在当前终端设置 API Key（PowerShell 示例: $env:{env_name} = \"你的真实Key\"）"
+        )
+    if not api_key.isascii():
+        raise ValueError(
+            f"环境变量 {env_name} 包含非 ASCII 字符，请检查是否误填了中文占位符或多余符号。"
+        )
+    return api_key
 
 
 class UnifiedLLMClient:
@@ -150,9 +234,7 @@ class UnifiedLLMClient:
     def _openai_chat(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> dict[str, Any]:
         from openai import OpenAI
 
-        api_key = os.environ.get(self.spec.api_key_env or "OPENAI_API_KEY", "")
-        if not api_key:
-            raise RuntimeError(f"Missing API key env var: {self.spec.api_key_env}")
+        api_key = _get_validated_api_key(self.spec.api_key_env or "OPENAI_API_KEY")
         client = OpenAI(api_key=api_key, base_url=self.spec.base_url, timeout=90.0)
         try:
             resp = client.chat.completions.create(
@@ -184,9 +266,7 @@ class UnifiedLLMClient:
     def _anthropic_chat(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> dict[str, Any]:
         import anthropic
 
-        api_key = os.environ.get(self.spec.api_key_env or "ANTHROPIC_API_KEY", "")
-        if not api_key:
-            raise RuntimeError(f"Missing API key env var: {self.spec.api_key_env}")
+        api_key = _get_validated_api_key(self.spec.api_key_env or "ANTHROPIC_API_KEY")
         client = anthropic.Anthropic(api_key=api_key, timeout=90.0)
         sys_prompt = "\n".join(m["content"] for m in messages if m["role"] == "system")
         conv = [m for m in messages if m["role"] != "system"]
@@ -219,9 +299,7 @@ class UnifiedLLMClient:
         from google import genai
         from google.genai import types
 
-        api_key = os.environ.get(self.spec.api_key_env or "GEMINI_API_KEY", "")
-        if not api_key:
-            raise RuntimeError(f"Missing API key env var: {self.spec.api_key_env}")
+        api_key = _get_validated_api_key(self.spec.api_key_env or "GEMINI_API_KEY")
         client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=60000))
         prompt = "\n".join(f"[{m['role']}] {m.get('content', '')}" for m in messages)
         fn_decls = [

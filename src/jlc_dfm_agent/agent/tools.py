@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -139,21 +140,45 @@ def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         for pad in model.pads:
             if pad.net:
                 comp_pins.setdefault(pad.designator, []).append({"pad": pad.pad_num, "net": pad.net})
+
+        _HS_RE = re.compile(
+            r"(USB|TYPE-?C|HDMI|MIPI|ETH|XTAL|CRYSTAL|\bOSC\b|\bANT\b|\bRF\b|WIFI|BLE|\bBT\b|晶振|天线|射频)",
+            re.IGNORECASE,
+        )
+
+        def _comp_priority(designator: str, value: str, desc: str) -> int:
+            blob = f"{designator} {value} {desc}"
+            if _HS_RE.search(blob):
+                return 0
+            des = designator.upper()
+            if des.startswith(("Y", "X")):
+                return 0
+            if des.startswith("U"):
+                return 1
+            if des.startswith(("J", "CN", "P")):
+                return 2
+            return 3
+
         ctx = []
+        high_speed_candidates = []
         for c in model.components:
-            ctx.append(
-                {
-                    "designator": c.designator,
-                    "value": c.value,
-                    "description": c.description[:80],
-                    "connected_pins": comp_pins.get(c.designator, [])[:16],
-                }
-            )
+            entry = {
+                "designator": c.designator,
+                "value": c.value,
+                "description": c.description[:80],
+                "connected_pins": comp_pins.get(c.designator, [])[:16],
+            }
+            prio = _comp_priority(c.designator, c.value, c.description)
+            ctx.append((prio, c.designator, entry))
+            if prio == 0 and entry["connected_pins"]:
+                high_speed_candidates.append(entry)
+        ctx.sort(key=lambda item: (item[0], item[1]))
         return {
             "project_name": model.project_name,
             "net_count": len(model.nets),
-            "components": ctx,
-            "lock_policy": "仅锁定实际连接到 USB DP/DN(A6/A7/B6/B7)、晶振或射频天线的网络；若无此类连接，apply_dfm_fix 的 locked_nets 必须传空列表 []。",
+            "high_speed_interface_components": high_speed_candidates,
+            "components": [item[2] for item in ctx],
+            "lock_policy": "请重点核查 high_speed_interface_components 中的引脚连接：仅锁定实际连接到 USB DP/DN(A6/A7/B6/B7)、晶振或射频天线的网络；若无此类连接，apply_dfm_fix 的 locked_nets 必须传空列表 []，切勿锁定 VBUS/GND/+5V 等普通电源地网络。",
         }
 
     if name == "inspect_drc_root_cause":

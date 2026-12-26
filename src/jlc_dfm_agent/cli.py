@@ -7,12 +7,14 @@ from pathlib import Path
 
 import typer
 from rich.console import Console
+from rich.markdown import Markdown
+from rich.panel import Panel
 from rich.table import Table
 
 from jlc_dfm_agent import __version__
 from jlc_dfm_agent.adapters.eda_cli import NativeDrcResult, run_native_pcb_drc
 from jlc_dfm_agent.agent.loop import AgentSessionResult, AgentStepTrace, run_agent_session
-from jlc_dfm_agent.agent.providers import ProviderSpec
+from jlc_dfm_agent.agent.providers import resolve_provider_spec
 from jlc_dfm_agent.dfm_engine import run_dfm_scan, select_profile
 from jlc_dfm_agent.doctor import run_doctor
 from jlc_dfm_agent.eprj3_parser import parse_eprj3
@@ -287,7 +289,12 @@ def _format_trace_result(trace: AgentStepTrace) -> str:
         props = res.get("proposals") or []
         if not props:
             return "当前档位无需升档"
-        targets = sorted({str(p.get("suggested_profile", "?")) for p in props})
+        targets = sorted(
+            {
+                str(p.get("recommended_profile") or p.get("suggested_profile") or "?")
+                for p in props
+            }
+        )
         return f"给出 {len(props)} 条工艺升档建议 -> {', '.join(targets)}"
 
     if name == "verify_native_drc":
@@ -328,7 +335,11 @@ def _render_agent_session(res: AgentSessionResult) -> None:
             )
         console.print(t)
 
-    console.print(f"[bold]结论:[/bold] {res.final_summary}")
+    summary = (res.final_summary or "").strip()
+    if any(tok in summary for tok in ("\n", "##", "|", "**", "- ")):
+        console.print(Panel(Markdown(summary), title="Agent 审查结论", border_style="cyan"))
+    else:
+        console.print(f"[bold]结论:[/bold] {summary}")
 
     locked_skipped: list[str] = []
     for tr in res.traces:
@@ -348,31 +359,50 @@ def _render_agent_session(res: AgentSessionResult) -> None:
 @app.command()
 def agent(
     project_dir: Path = typer.Argument(..., exists=True, file_okay=False, help=".eprj3 工程目录路径"),
-    vendor: str = typer.Option("mock", "--vendor", help="模型厂商 (mock/openai/anthropic/google/deepseek/...)"),
-    adapter: str = typer.Option("mock", "--adapter", help="适配器类型 (mock/openai_compat/anthropic/gemini)"),
-    model: str = typer.Option("mock-react-v1", "--model", help="模型名称与版本"),
-    base_url: str | None = typer.Option(None, "--base-url", help="OpenAI 兼容接口 Base URL"),
-    api_key_env: str | None = typer.Option(None, "--api-key-env", help="API Key 环境变量名"),
+    vendor: str = typer.Option("mock", "--vendor", help="模型厂商 (mock/deepseek/zhipu/kimi/qwen/google/baidu/openai/anthropic/volcengine/minimax/xai)"),
+    adapter: str | None = typer.Option(None, "--adapter", help="适配器类型（省略则按 --vendor 自动匹配）"),
+    model: str | None = typer.Option(None, "--model", help="模型名称与版本（省略则按 --vendor 自动匹配）"),
+    base_url: str | None = typer.Option(None, "--base-url", help="OpenAI 兼容接口 Base URL（省略则自动匹配）"),
+    api_key_env: str | None = typer.Option(None, "--api-key-env", help="API Key 环境变量名（省略则自动匹配）"),
     profile: str | None = typer.Option(None, "--profile", "-p", help="工艺档位"),
     verify_native: bool = typer.Option(False, "--verify-native", help="修复后触发原生 DRC 复核"),
     trace_out: Path | None = typer.Option(None, "--trace-out", help="保存 agent_trace.json 路径"),
     json_output: bool = typer.Option(False, "--json", help="Output AgentSessionResult as JSON"),
 ) -> None:
     """Run LLM ReAct Tool-Calling agent session on an .eprj3 project."""
-    spec = ProviderSpec(
-        vendor=vendor,
-        adapter=adapter,
-        model=model,
-        base_url=base_url,
-        api_key_env=api_key_env,
-    )
-    res = run_agent_session(
-        project_dir=project_dir,
-        spec=spec,
-        profile=profile,
-        verify_native=verify_native,
-        trace_path=trace_out,
-    )
+    try:
+        spec = resolve_provider_spec(
+            vendor=vendor,
+            adapter=adapter,
+            model=model,
+            base_url=base_url,
+            api_key_env=api_key_env,
+        )
+        if json_output or spec.adapter == "mock":
+            res = run_agent_session(
+                project_dir=project_dir,
+                spec=spec,
+                profile=profile,
+                verify_native=verify_native,
+                trace_path=trace_out,
+            )
+        else:
+            with console.status(f"[cyan]正在启动 {spec.vendor}/{spec.model} 闭环审查...[/cyan]") as status:
+                res = run_agent_session(
+                    project_dir=project_dir,
+                    spec=spec,
+                    profile=profile,
+                    verify_native=verify_native,
+                    trace_path=trace_out,
+                    on_event=lambda msg: status.update(f"[cyan]{msg}[/cyan]"),
+                )
+    except (ValueError, RuntimeError) as exc:
+        if json_output:
+            typer.echo(json.dumps({"error": str(exc)}, ensure_ascii=False))
+        else:
+            console.print(f"[bold red]执行失败:[/bold red] {exc}")
+        raise typer.Exit(code=1)
+
     if json_output:
         typer.echo(res.model_dump_json(indent=2))
         raise typer.Exit(code=0 if res.success else 1)

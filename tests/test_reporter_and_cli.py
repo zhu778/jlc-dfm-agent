@@ -9,11 +9,49 @@ import pytest
 from typer.testing import CliRunner
 
 from jlc_dfm_agent.adapters.eda_cli import NativeDrcResult, _find_lceda_exe, run_native_pcb_drc
-from jlc_dfm_agent.cli import app
+from jlc_dfm_agent.agent.loop import AgentStepTrace
+from jlc_dfm_agent.agent.providers import resolve_provider_spec
+from jlc_dfm_agent.agent.tools import execute_tool
+from jlc_dfm_agent.cli import _format_trace_result, app
 from jlc_dfm_agent.fixer.engine import run_fix
 from jlc_dfm_agent.reporter.diff_report import write_diff_reports
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
+
+
+def test_vendor_preset_resolution_and_friendly_key_error(tmp_path: Path) -> None:
+    ds = resolve_provider_spec("deepseek")
+    assert ds.adapter == "openai_compat" and ds.model == "deepseek-chat" and ds.api_key_env == "DEEPSEEK_API_KEY"
+    kimi = resolve_provider_spec("kimi")
+    assert kimi.vendor == "moonshot" and kimi.model == "kimi-k2.6"
+
+    proj = tmp_path / "case6"
+    shutil.copytree(EXAMPLES / "06_agent_semantic_lock", proj, ignore=shutil.ignore_patterns(".jlc_dfm_work"))
+    runner = CliRunner()
+    res = runner.invoke(
+        app,
+        ["agent", str(proj), "--vendor", "zhipu"],
+        env={"ZHIPUAI_API_KEY": "填入你的智谱Key", "COLUMNS": "120"},
+    )
+    assert res.exit_code == 1
+    assert "非 ASCII 字符" in res.output
+
+
+def test_inspect_context_prioritizes_usb_and_upgrade_trace_format() -> None:
+    ctx = execute_tool("inspect_circuit_context", {"project_dir": str(EXAMPLES / "06_agent_semantic_lock")})
+    assert ctx["high_speed_interface_components"]
+    assert ctx["high_speed_interface_components"][0]["designator"] == "USB1"
+    assert ctx["components"][0]["designator"] == "USB1"
+
+    tr = AgentStepTrace(
+        step=6,
+        tool_name="propose_craft_upgrade",
+        arguments={},
+        result={"proposals": [{"recommended_profile": "jlc_6layer_precision"}]},
+        duration_ms=10,
+    )
+    assert "jlc_6layer_precision" in _format_trace_result(tr)
+    assert "?" not in _format_trace_result(tr)
 
 
 def test_agent_cli_renders_trace_table(tmp_path: Path) -> None:

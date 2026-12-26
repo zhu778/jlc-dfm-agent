@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -53,6 +54,7 @@ def run_agent_session(
     verify_native: bool = False,
     max_steps: int = 8,
     trace_path: Path | None = None,
+    on_event: Callable[[str], None] | None = None,
 ) -> AgentSessionResult:
     """Run a bounded ReAct tool-calling loop on `project_dir`."""
     proj = str(Path(project_dir).resolve())
@@ -75,6 +77,8 @@ def run_agent_session(
     comp_tok = 0
 
     for step_idx in range(1, max_steps + 1):
+        if on_event:
+            on_event(f"正在请求 {spec.vendor}/{spec.model}（第 {step_idx} 轮决策）...")
         reply = client.chat_with_tools(messages, TOOL_SCHEMAS)
         u = reply.get("usage") or {}
         prompt_tok += int(u.get("prompt_tokens", 0) or 0)
@@ -103,6 +107,8 @@ def run_agent_session(
         )
 
         for tc in tool_calls:
+            if on_event:
+                on_event(f"第 {step_idx} 轮：正在执行工具 {tc['name']}...")
             t0 = time.perf_counter()
             try:
                 args = parse_tool_arguments(tc["arguments"])
