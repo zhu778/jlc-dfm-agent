@@ -6,12 +6,29 @@ import shutil
 from pathlib import Path
 
 import pytest
+from typer.testing import CliRunner
 
 from jlc_dfm_agent.adapters.eda_cli import NativeDrcResult, _find_lceda_exe, run_native_pcb_drc
+from jlc_dfm_agent.cli import app
 from jlc_dfm_agent.fixer.engine import run_fix
 from jlc_dfm_agent.reporter.diff_report import write_diff_reports
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
+
+
+def test_agent_cli_renders_trace_table(tmp_path: Path) -> None:
+    proj = tmp_path / "case6"
+    shutil.copytree(EXAMPLES / "06_agent_semantic_lock", proj, ignore=shutil.ignore_patterns(".jlc_dfm_work"))
+    runner = CliRunner()
+    res = runner.invoke(app, ["agent", str(proj), "--vendor", "mock"], env={"COLUMNS": "120"})
+    assert res.exit_code == 0, res.output
+    assert "Agent 推理与工具调用轨迹" in res.output
+    assert "inspect_circuit_context" in res.output
+    assert "apply_dfm_fix" in res.output
+    assert "NET_12" in res.output and "NET_13" in res.output
+    assert "SIG_GPIO" in res.output
+    assert "锁网保护" in res.output
+    assert "语义锁网说明" in res.output
 
 
 def test_write_diff_reports(tmp_path: Path) -> None:

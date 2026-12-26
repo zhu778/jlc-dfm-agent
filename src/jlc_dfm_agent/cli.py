@@ -11,7 +11,7 @@ from rich.table import Table
 
 from jlc_dfm_agent import __version__
 from jlc_dfm_agent.adapters.eda_cli import NativeDrcResult, run_native_pcb_drc
-from jlc_dfm_agent.agent.loop import run_agent_session
+from jlc_dfm_agent.agent.loop import AgentSessionResult, AgentStepTrace, run_agent_session
 from jlc_dfm_agent.agent.providers import ProviderSpec
 from jlc_dfm_agent.dfm_engine import run_dfm_scan, select_profile
 from jlc_dfm_agent.doctor import run_doctor
@@ -198,6 +198,153 @@ def fix(
         raise typer.Exit(code=1)
 
 
+def _format_trace_args(trace: AgentStepTrace) -> str:
+    """Render concise key tool arguments while omitting verbose project_dir."""
+    parts: list[str] = []
+    for k, v in trace.arguments.items():
+        if k == "project_dir":
+            continue
+        if isinstance(v, list):
+            parts.append(f"{k}={v}")
+        else:
+            parts.append(f"{k}={v}")
+    return ", ".join(parts) if parts else "-"
+
+
+def _format_trace_result(trace: AgentStepTrace) -> str:
+    """Render a human-readable Rich summary for a single AgentStepTrace."""
+    res = trace.result or {}
+    if "error" in res:
+        return f"[red]ERROR:[/red] {res['error']}"
+
+    name = trace.tool_name
+    if name == "inspect_circuit_context":
+        comps = res.get("components") or []
+        names = [c.get("designator", "?") for c in comps[:6]]
+        suffix = "..." if len(comps) > 6 else ""
+        comp_str = f" ({', '.join(names)}{suffix})" if names else ""
+        return f"识别器件 {len(comps)} 个{comp_str}，网络 {res.get('net_count', 0)} 条"
+
+    if name == "scan_board":
+        passed = bool(res.get("passed"))
+        prof = res.get("profile_key") or "-"
+        if passed:
+            return f"[green]PASS[/green] ({prof})"
+        fails = res.get("failing_metrics") or []
+        fail_str = "，".join(f"{m.get('rule_id')}:{m.get('violation_count')}处" for m in fails[:4])
+        return f"[red]FAIL[/red] ({prof}) | {fail_str}"
+
+    if name == "apply_dfm_fix":
+        actions = res.get("actions") or []
+        by_status: dict[str, list[dict[str, Any]]] = {}
+        for a in actions:
+            st = str(a.get("status", "UNKNOWN"))
+            by_status.setdefault(st, []).append(a)
+
+        def _fmt_group(items: list[dict[str, Any]]) -> str:
+            named = []
+            unnamed_cnt = 0
+            for it in items:
+                net = str(it.get("net") or "").strip()
+                if net:
+                    if net not in named:
+                        named.append(net)
+                else:
+                    unnamed_cnt += 1
+            parts: list[str] = []
+            if named:
+                shown = ", ".join(named[:4]) + ("..." if len(named) > 4 else "")
+                parts.append(shown)
+            if unnamed_cnt:
+                parts.append(f"丝印/无网络图元×{unnamed_cnt}")
+            return "；".join(parts)
+
+        lines: list[str] = []
+        status_tag = "[green]PASS[/green]" if res.get("after_passed") else "[yellow]保留锁定/待决项[/yellow]"
+        lines.append(status_tag)
+        if "FIXED" in by_status:
+            items = by_status["FIXED"]
+            lines.append(f"[green]已修复×{len(items)}[/green]: {_fmt_group(items)}")
+        if "SKIPPED_LOCKED" in by_status:
+            items = by_status["SKIPPED_LOCKED"]
+            lines.append(f"[yellow]锁网保护×{len(items)}[/yellow]: {_fmt_group(items)}")
+        if "DEADLOCK" in by_status:
+            items = by_status["DEADLOCK"]
+            lines.append(f"[red]物理死锁×{len(items)}[/red]: {_fmt_group(items)}")
+        if res.get("rolled_back"):
+            lines.append("[red]已触发原子回滚[/red]")
+        proposals = res.get("upgrade_proposals") or []
+        if proposals:
+            lines.append(f"[cyan]工艺升档建议×{len(proposals)}[/cyan]")
+        return "\n".join(lines)
+
+    if name == "inspect_drc_root_cause":
+        pads = res.get("nearby_pads") or []
+        tracks = res.get("nearby_tracks") or []
+        return f"反查根因：附近焊盘 {len(pads)} 个，走线 {len(tracks)} 条"
+
+    if name == "propose_craft_upgrade":
+        props = res.get("proposals") or []
+        if not props:
+            return "当前档位无需升档"
+        targets = sorted({str(p.get("suggested_profile", "?")) for p in props})
+        return f"给出 {len(props)} 条工艺升档建议 -> {', '.join(targets)}"
+
+    if name == "verify_native_drc":
+        st = res.get("status", "UNKNOWN")
+        color = "green" if st == "PASS" else "red"
+        return f"原生 DRC: [{color}]{st}[/{color}] (categories={res.get('category_count', '-')})"
+
+    if name == "rollback_snapshot":
+        ok = bool(res.get("ok"))
+        return f"原子回滚: {'[green]成功[/green]' if ok else '[red]失败[/red]'} ({res.get('run_id', '-')})"
+
+    return json.dumps(res, ensure_ascii=False)[:120]
+
+
+def _render_agent_session(res: AgentSessionResult) -> None:
+    """Print Rich summary and step-by-step tool trace table for an AgentSessionResult."""
+    mode_tag = "[dim]mock[/dim]" if res.is_mock else "[green]LIVE_API[/green]"
+    tok_str = f" | [bold]Tokens:[/bold] {res.total_tokens}" if res.total_tokens > 0 else ""
+    console.print(
+        f"[bold]Agent:[/bold] {res.vendor}/{res.model} ({mode_tag}) | "
+        f"[bold]工具调用:[/bold] {res.steps_taken} 步{tok_str}"
+    )
+
+    if res.traces:
+        t = Table(title="Agent 推理与工具调用轨迹", show_lines=True)
+        t.add_column("步", style="bold cyan", justify="right", no_wrap=True)
+        t.add_column("工具", style="bold", no_wrap=True)
+        t.add_column("关键参数", overflow="fold")
+        t.add_column("执行结果与决策摘要", overflow="fold")
+        t.add_column("耗时", justify="right", no_wrap=True)
+        for idx, tr in enumerate(res.traces, start=1):
+            t.add_row(
+                f"#{idx}",
+                tr.tool_name,
+                _format_trace_args(tr),
+                _format_trace_result(tr),
+                f"{tr.duration_ms} ms",
+            )
+        console.print(t)
+
+    console.print(f"[bold]结论:[/bold] {res.final_summary}")
+
+    locked_skipped: list[str] = []
+    for tr in res.traces:
+        if tr.tool_name == "apply_dfm_fix":
+            for a in (tr.result or {}).get("actions") or []:
+                if a.get("status") == "SKIPPED_LOCKED":
+                    net = str(a.get("net") or "")
+                    if net and net not in locked_skipped:
+                        locked_skipped.append(net)
+    if locked_skipped:
+        console.print(
+            f"[yellow]语义锁网说明:[/yellow] Agent 已主动保护高敏感网络 ({', '.join(locked_skipped)}) "
+            "以防破坏阻抗匹配，保留其原始线宽不改动（其余普通信号/丝印已自动修复）。"
+        )
+
+
 @app.command()
 def agent(
     project_dir: Path = typer.Argument(..., exists=True, file_okay=False, help=".eprj3 工程目录路径"),
@@ -230,10 +377,7 @@ def agent(
         typer.echo(res.model_dump_json(indent=2))
         raise typer.Exit(code=0 if res.success else 1)
 
-    console.print(
-        f"[bold]Agent:[/bold] {res.vendor}/{res.model} (mock={res.is_mock}) | "
-        f"[bold]工具步数:[/bold] {res.steps_taken} | [bold]结论:[/bold] {res.final_summary}"
-    )
+    _render_agent_session(res)
     if not res.success:
         raise typer.Exit(code=1)
 
