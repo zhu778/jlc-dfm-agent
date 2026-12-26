@@ -222,12 +222,22 @@ def write_fix_dashboard_html(
         ("min_via_hole", "最小过孔孔径"),
         ("min_via_annular_ring", "过孔最小焊环"),
         ("board_edge_clearance", "铜箔/铺铜距板边"),
+        ("power_trace_ampacity", "最细电源轨线宽 (IPC-2221)"),
     ]:
         bm = b_by_id.get(rid)
         am = a_by_id.get(rid)
         if bm and am and bm.measured_mm is not None and am.measured_mm is not None:
-            lim_txt = f"下限 {bm.limit_mm:.3f} mm" if bm.limit_mm is not None else ""
+            lim_txt = bm.note if rid == "power_trace_ampacity" and bm.note else (f"下限 {bm.limit_mm:.3f} mm" if bm.limit_mm is not None else "")
             cards.append(_metric_bar_card(label, lim_txt, bm.measured_mm, am.measured_mm, "mm", higher_is_better=True))
+
+    for rid, label, sub in [
+        ("via_in_pad", "SMT 盘中孔风险 (DFA)", "未塞孔盖帽易吸锡"),
+        ("component_spacing", "器件返修间距 <0.35mm (DFA)", "贴片与返修空间预警"),
+    ]:
+        bm = b_by_id.get(rid)
+        am = a_by_id.get(rid)
+        if bm and am and bm.status != "not_applicable":
+            cards.append(_metric_bar_card(label, sub, float(bm.violation_count), float(am.violation_count), "处", higher_is_better=False))
 
     drc_badge = "未执行"
     drc_cls = "pill-dim"

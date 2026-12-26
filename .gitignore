@@ -26,5 +26,6 @@ Thumbs.db
 
 # Runtime & Temp Outputs
 outputs/
+.jlc_dfm_work/
 *.log
 tmp/

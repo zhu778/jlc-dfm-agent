@@ -121,8 +121,11 @@ def run_fix(
     profile = select_profile(before_model, profile_key=profile_key)
     before_report = run_dfm_scan(before_model, profile)
 
-    snap_mgr = SnapshotManager(proj_path, run_id)
-    snap0 = snap_mgr.create_snapshot(step=0, note="pre-fix baseline")
+    snap_mgr: SnapshotManager | None = None
+    snap0 = None
+    if not dry_run:
+        snap_mgr = SnapshotManager(proj_path, run_id)
+        snap0 = snap_mgr.create_snapshot(step=0, note="pre-fix baseline")
 
     editor = Epcb2Editor(before_model.pcb_file)
     actions: list[FixAction] = []
@@ -387,7 +390,7 @@ def run_fix(
         inv = InvariantResult(passed=False, reasons=["模拟不变量门禁失败（触发原子快照回滚）"])
 
     rolled_back = False
-    if not inv.passed and not dry_run:
+    if not inv.passed and not dry_run and snap_mgr is not None and snap0 is not None:
         snap_mgr.restore_snapshot(snap0)
         rolled_back = True
         after_model = parse_eprj3(proj_path)

@@ -635,6 +635,168 @@ def run_dfm_scan(model: PcbModel, profile: ProcessProfile) -> DfmReport:
             )
         )
 
+    # 10. DFA: Via-in-Pad (SMD solder wicking risk without resin-plug + copper-cap)
+    smd_pads = [p for p in model.pads if p.hole_mm <= 0.0 and p.layer_id in (1, 2)]
+    if not smd_pads or not model.vias:
+        metrics.append(
+            MetricResult(rule_id="via_in_pad", title="SMT 盘中孔吸锡风险 (DFA)", status="not_applicable", note="无 SMD 焊盘或过孔")
+        )
+    else:
+        smd_geoms = [pad_to_polygon(p) for p in smd_pads]
+        smd_tree = STRtree(smd_geoms)
+        vip_viols: list[Violation] = []
+        for v in model.vias:
+            vp = Point(v.x_mm, v.y_mm).buffer(max(v.hole_mm / 2.0, 0.05))
+            for idx in smd_tree.query(vp):
+                if smd_geoms[idx].intersects(vp):
+                    p = smd_pads[idx]
+                    vip_viols.append(
+                        Violation(
+                            rule_id="via_in_pad",
+                            severity="warn",
+                            primitive_id=f"{v.id}->{p.designator}.{p.pad_num}",
+                            net=v.net or p.net,
+                            layer_id=p.layer_id,
+                            x_mm=round(v.x_mm, 3),
+                            y_mm=round(v.y_mm, 3),
+                            measured_mm=round(v.hole_mm, 4),
+                            limit_mm=0.0,
+                            message=f"过孔 {v.id} 落入 SMD 焊盘 {p.designator}.{p.pad_num}（未选树脂塞孔电镀盖帽易吸锡虚焊）",
+                        )
+                    )
+                    break
+        metrics.append(
+            MetricResult(
+                rule_id="via_in_pad",
+                title="SMT 盘中孔吸锡风险 (DFA)",
+                status="warn" if vip_viols else "pass",
+                violation_count=len(vip_viols),
+                violations=vip_viols[:80],
+                note=f"{len(vip_viols)} 处盘中孔需确认盘中孔塞孔盖帽工艺" if vip_viols else "无盘中孔吸锡风险",
+            )
+        )
+
+    # 11. DFA: Component-to-Component Rework & Pick-and-Place Spacing (< 0.35mm advisory)
+    comp_boxes_by_layer: dict[int, list[tuple[str, Polygon]]] = {1: [], 2: []}
+    pads_by_comp: dict[tuple[int, str], list[PadItem]] = {}
+    for p in smd_pads:
+        if p.designator:
+            pads_by_comp.setdefault((p.layer_id, p.designator), []).append(p)
+    for (lid, des), cpads in pads_by_comp.items():
+        if not cpads:
+            continue
+        xs = [p.x_mm - p.width_mm / 2.0 for p in cpads] + [p.x_mm + p.width_mm / 2.0 for p in cpads]
+        ys = [p.y_mm - p.height_mm / 2.0 for p in cpads] + [p.y_mm + p.height_mm / 2.0 for p in cpads]
+        comp_boxes_by_layer[lid].append((des, box(min(xs), min(ys), max(xs), max(ys))))
+
+    rework_limit = 0.35
+    cs_viols: list[Violation] = []
+    min_cs = float("inf")
+    for lid, items in comp_boxes_by_layer.items():
+        if len(items) < 2:
+            continue
+        geoms = [g for _, g in items]
+        ctree = STRtree(geoms)
+        seen_pairs: set[tuple[int, int]] = set()
+        for i, (des1, g1) in enumerate(items):
+            for j in ctree.query(g1.buffer(rework_limit)):
+                if j <= i or (i, j) in seen_pairs:
+                    continue
+                seen_pairs.add((i, j))
+                d = g1.distance(geoms[j])
+                if d < min_cs:
+                    min_cs = d
+                if 0.0 < d < rework_limit - 1e-4:
+                    des2 = items[j][0]
+                    c1 = g1.centroid
+                    cs_viols.append(
+                        Violation(
+                            rule_id="component_spacing",
+                            severity="warn",
+                            primitive_id=f"{des1}<->{des2}",
+                            layer_id=lid,
+                            x_mm=round(c1.x, 3),
+                            y_mm=round(c1.y, 3),
+                            measured_mm=round(d, 4),
+                            limit_mm=rework_limit,
+                            message=f"器件 {des1} 与 {des2} 焊盘外包络间距 {d:.3f}mm 小于 0.350mm 返修建议值",
+                        )
+                    )
+    if min_cs == float("inf"):
+        metrics.append(
+            MetricResult(rule_id="component_spacing", title="SMT 器件组装/返修间距 (DFA)", status="not_applicable", note="同面器件不足 2 颗")
+        )
+    else:
+        metrics.append(
+            MetricResult(
+                rule_id="component_spacing",
+                title="SMT 器件组装/返修间距 (DFA)",
+                status="warn" if cs_viols else "pass",
+                measured_mm=round(min_cs, 4),
+                limit_mm=rework_limit,
+                margin_mm=round(min_cs - rework_limit, 4),
+                violation_count=len(cs_viols),
+                violations=cs_viols[:80],
+                note=f"{len(cs_viols)} 对器件低于 0.35mm 返修建议间距" if cs_viols else "全部满足 0.35mm 组装返修间距",
+            )
+        )
+
+    # 12. Electrical Safety: IPC-2221 Power Rail Ampacity & Temp-Rise Estimate (1oz copper, ΔT=10°C)
+    def _is_power_net(net_name: str) -> bool:
+        u = net_name.upper().strip()
+        if not u or "GND" in u:
+            return False
+        return any(k in u for k in ("VBUS", "5V", "3V3", "3.3V", "VCC", "VBAT", "VDD", "VIN", "PWR"))
+
+    def _ipc2221_ampacity_1oz_10c(width_mm: float, is_outer: bool) -> float:
+        w_mil = max(width_mm / 0.0254, 0.1)
+        area_mil2 = w_mil * 1.378  # 1 oz = 35 um = 1.378 mil
+        k_coeff = 0.048 if is_outer else 0.024
+        return k_coeff * (10.0 ** 0.44) * (area_mil2 ** 0.725)
+
+    pwr_tracks = [t for t in model.tracks if _is_power_net(t.net)]
+    if not pwr_tracks:
+        metrics.append(
+            MetricResult(rule_id="power_trace_ampacity", title="电源走线载流估算 (IPC-2221)", status="not_applicable", note="未识别到电源轨走线")
+        )
+    else:
+        min_amp = float("inf")
+        min_pwr_w = float("inf")
+        amp_viols: list[Violation] = []
+        min_amp_limit = 0.50  # 0.5A advisory floor for main power rails at ΔT=10°C
+        for t in pwr_tracks:
+            amp = _ipc2221_ampacity_1oz_10c(t.width_mm, is_outer=(t.layer_id in (1, 2)))
+            if amp < min_amp:
+                min_amp = amp
+                min_pwr_w = t.width_mm
+            if amp < min_amp_limit:
+                amp_viols.append(
+                    Violation(
+                        rule_id="power_trace_ampacity",
+                        severity="warn",
+                        primitive_id=t.id,
+                        net=t.net,
+                        layer_id=t.layer_id,
+                        x_mm=round((t.x1_mm + t.x2_mm) / 2.0, 3),
+                        y_mm=round((t.y1_mm + t.y2_mm) / 2.0, 3),
+                        measured_mm=round(t.width_mm, 4),
+                        limit_mm=0.254,
+                        message=f"电源线 {t.id}({t.net}) 宽 {t.width_mm:.3f}mm，IPC-2221 1oz ΔT=10°C 载流仅 {amp:.2f}A (<0.50A)",
+                    )
+                )
+        metrics.append(
+            MetricResult(
+                rule_id="power_trace_ampacity",
+                title="电源走线载流估算 (IPC-2221)",
+                status="warn" if amp_viols else "pass",
+                measured_mm=round(min_pwr_w, 4),
+                limit_mm=0.254,
+                violation_count=len(amp_viols),
+                violations=amp_viols[:80],
+                note=f"最细电源轨 {min_pwr_w:.3f}mm ≈ {min_amp:.2f}A (@1oz, ΔT=10°C)",
+            )
+        )
+
     passed = all(m.status != "fail" for m in metrics)
     return DfmReport(
         project_name=model.project_name,
